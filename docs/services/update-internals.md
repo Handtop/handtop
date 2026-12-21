@@ -73,7 +73,24 @@ Also:
 - `/system-update`: a link to `/var/lib/handtop-update`. It is ours only when it points exactly there. `/etc/system-update` is always another updater's.
 - `/run/handtop-update.lock`: the worker's lock. Recovery takes it too.
 - `/var/backups/handtop-migrate/`: files the migration replaced.
-- `/var/log/handtop-update/`, plus short copies on the FAT under `logs/`.
+
+### Log retention
+
+Full logs are streamed to `/var/log/handtop-update/`. When either tool opens a log, it prunes
+that kind to the newest 5 simulation, 10 update or 10 recovery logs. The fixed-width date and
+time in each filename determine the order. The current log, the log named in `last-result.json`
+and any log held open by Update or recovery are kept even if they fall outside those counts.
+Pruning leaves other files alone and records filesystem or state errors in the current log
+when possible. It takes no waiting locks. A cut can leave extra logs for the next run to prune.
+
+Both `handtop-update` and `handtop-recovery` carry the pruning rule so a last-known-good
+copy can run on its own. Update holds a shared lock on the simulation
+log while it shows the diagnostic path. The apply replay uses `last-result.json` to find the
+full log for its boot-partition copy. Reporter gets its update diagnostics from the journal.
+
+The boot partition already keeps the last five numbered update copies and the last five
+numbered recovery copies under `logs/`. Each is made from up to 60,000 source bytes and uses
+CRLF line endings for reading from a PC. Desktop simulations produce only full logs on root.
 
 ## Invariants
 

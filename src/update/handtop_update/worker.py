@@ -1,14 +1,17 @@
 """Talking to the update worker (sudo -n /usr/local/sbin/handtop-update <command>) and reading what
 an unprivileged app may read. HANDTOP_UPDATE_FAKE=<scenario> replaces the worker with canned answers
 (screenshots in every theme without a real update: tools/update-app-shots.sh)."""
+import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import time
 
 WORKER = "/usr/local/sbin/handtop-update"
 STATE = "/var/lib/handtop-update"
+LOGDIR = "/var/log/handtop-update"
 FAKE = os.environ.get("HANDTOP_UPDATE_FAKE")
 # Longer than the worker's own limits (download: 3600 s for the plan + 1800 s for the kept release).
 TIMEOUTS = {"status": 60, "check": 900, "download": 6000, "schedule": 300, "cancel": 300, "channel": 300, "repair": 2400}
@@ -32,6 +35,29 @@ def call(*args):
     if args[0] == "status" and "ok" not in res:
         res["ok"] = p.returncode == 0
     return res
+
+
+def pin_diagnostic_log(response):
+    """Hold the simulation log for as long as the app can show its path."""
+    message = response.get("error")
+    if not isinstance(message, str):
+        return None
+    error, label, path = message.rpartition("\nLog: ")
+    if not label or os.path.dirname(path) != LOGDIR or not re.fullmatch(
+            r"simulation-[0-9]{8}-[0-9]{6}\.log", os.path.basename(path)):
+        return None
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        if os.path.samestat(os.fstat(fd), os.lstat(path)):
+            return os.fdopen(fd, "rb")
+    except OSError:
+        pass
+    if fd is not None:
+        os.close(fd)
+    response["error"] = error
+    return None
 
 
 def _fully_installed(st):

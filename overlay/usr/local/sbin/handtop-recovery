@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ STATE = "/var/lib/handtop-update"
 REQUEST = STATE + "/recovery-request.json"
 PREVIOUS = STATE + "/previous"
 PLAN = STATE + "/plan.json"
+RESULT = STATE + "/last-result.json"
 SCHEDULE = STATE + "/schedule.json"
 FATSEQ = STATE + "/fat-seq"
 MARKER = "/system-update"
@@ -36,6 +38,7 @@ OLD = PREVIOUS + ".old"
 FAT = "/boot/firmware"
 RECOVERY_TXT = FAT + "/recovery.txt"
 LOGDIR = "/var/log/handtop-update"
+LOG_KEEP = {"recovery": 10}
 BOOT_ABI = "/etc/handtop/boot-abi"
 JOYPAD_PREVIOUS = "/var/lib/handtop/modules/rocknix-singleadc-joypad.ko.previous"
 OVERRIDE_DIR = "updates/handtop-recovery"
@@ -95,11 +98,76 @@ def write_json(path, obj):
     write_atomic(path, json.dumps(obj, indent=1, sort_keys=True))
 
 
+# Keep this in step with handtop-update. Recovery can run from a last-known-good copy.
+def prune_logs(kind, log):
+    """Keep the newest logs of this kind, plus any still in use."""
+    try:
+        pattern = re.compile(kind + r"-[0-9]{8}-[0-9]{6}\.log")
+        with os.scandir(LOGDIR) as entries:
+            names = sorted(e.name for e in entries
+                           if pattern.fullmatch(e.name) and e.is_file(follow_symlinks=False))
+        keep_count = LOG_KEEP.get(kind)
+        if keep_count is None:
+            return                       # only the known kinds are pruned
+        expired = names[:-keep_count]
+        if not expired:
+            return
+
+        try:
+            with open(RESULT, encoding="utf-8") as f:
+                result = json.load(f)
+        except FileNotFoundError:
+            result = {}
+        if not isinstance(result, dict):
+            raise ValueError("last-result.json is not an object")
+        saved = result.get("log")
+        keep = {os.path.basename(log.path)}
+        if isinstance(saved, str):
+            keep.add(os.path.basename(saved))
+
+        for name in expired:
+            if name in keep:
+                continue
+            path = os.path.join(LOGDIR, name)
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    st = os.fstat(fd)
+                    if stat.S_ISREG(st.st_mode) and os.path.samestat(st, os.lstat(path)):
+                        os.unlink(path)
+                finally:
+                    os.close(fd)
+            except (FileNotFoundError, BlockingIOError):
+                continue                 # already gone, or a reader or writer still holds it
+    except (OSError, ValueError) as e:
+        try:
+            log("could not prune %s logs: %s" % (kind, e))
+        except (OSError, ValueError):
+            pass                         # even logging the error is best effort
+
+
 class Log:
     def __init__(self):
         os.makedirs(LOGDIR, exist_ok=True)
         self.path = os.path.join(LOGDIR, "recovery-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
-        self.f = open(self.path, "a", buffering=1)
+        # A second invocation can prune an old-stamped path before we lock it.
+        while True:
+            self.f = open(self.path, "a", buffering=1)
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_SH)
+                if os.path.samestat(os.fstat(self.f.fileno()), os.stat(self.path)):
+                    break
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                try:
+                    self("could not lock recovery log for pruning: %s" % e)
+                except (OSError, ValueError):
+                    pass
+                return
+            self.f.close()
+        prune_logs("recovery", self)
 
     def __call__(self, text):
         line = time.strftime("%H:%M:%S ") + text

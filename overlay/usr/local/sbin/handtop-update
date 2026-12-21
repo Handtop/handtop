@@ -73,6 +73,7 @@ MARKER = "/system-update"
 MARKER_ETC = "/etc/system-update"     # systemd's second marker: only ever another updater's
 LOCK = "/run/handtop-update.lock"
 LOGDIR = "/var/log/handtop-update"
+LOG_KEEP = {"simulation": 5, "update": 10}
 FAT = "/boot/firmware"
 BOOT_ABI = "/etc/handtop/boot-abi"
 MAIN_SOURCES = "/etc/apt/sources.list.d/handtop.sources"             # handtop-keyring's; never edited
@@ -205,6 +206,55 @@ def free_space(path):
 
 # ---- logs -------------------------------------------------------------------------------------
 
+# Keep this in step with handtop-recovery, which has to run on its own.
+def prune_logs(kind, log):
+    """Keep the newest logs of this kind, plus any still in use."""
+    try:
+        pattern = re.compile(kind + r"-[0-9]{8}-[0-9]{6}\.log")
+        with os.scandir(LOGDIR) as entries:
+            names = sorted(e.name for e in entries
+                           if pattern.fullmatch(e.name) and e.is_file(follow_symlinks=False))
+        keep_count = LOG_KEEP.get(kind)
+        if keep_count is None:
+            return                       # only the known kinds are pruned
+        expired = names[:-keep_count]
+        if not expired:
+            return
+
+        try:
+            with open(RESULT, encoding="utf-8") as f:
+                result = json.load(f)
+        except FileNotFoundError:
+            result = {}
+        if not isinstance(result, dict):
+            raise ValueError("last-result.json is not an object")
+        saved = result.get("log")
+        keep = {os.path.basename(log.path)}
+        if isinstance(saved, str):
+            keep.add(os.path.basename(saved))
+
+        for name in expired:
+            if name in keep:
+                continue
+            path = os.path.join(LOGDIR, name)
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    st = os.fstat(fd)
+                    if stat.S_ISREG(st.st_mode) and os.path.samestat(st, os.lstat(path)):
+                        os.unlink(path)
+                finally:
+                    os.close(fd)
+            except (FileNotFoundError, BlockingIOError):
+                continue                 # already gone, or a reader or writer still holds it
+    except (OSError, ValueError) as e:
+        try:
+            log("could not prune %s logs: %s" % (kind, e))
+        except (OSError, ValueError):
+            pass                         # even logging the error is best effort
+
+
 class Log:
     """Root log in /var/log/handtop-update; command output is streamed into it as it comes."""
 
@@ -212,6 +262,7 @@ class Log:
         os.makedirs(LOGDIR, exist_ok=True)
         self.path = os.path.join(LOGDIR, "%s-%s.log" % (kind, time.strftime("%Y%m%d-%H%M%S")))
         self.f = open(self.path, "a", buffering=1)
+        prune_logs(kind, self)
 
     def __call__(self, text):
         self.f.write(time.strftime("%H:%M:%S ") + text.rstrip("\n") + "\n")
@@ -2943,8 +2994,8 @@ def cmd_apply():
     if not our_marker():
         return 0                      # no marker, or another updater's: not ours to act on
     console("Preparing the update. This can take a few minutes. Don't switch off.")
-    log = Log("update")
     with lock(wait=60, announce=True):
+        log = Log("update")
         if not our_marker():          # checked again under the lock: it may have changed meanwhile
             log("the marker is gone or not ours any more: nothing to do")
             return 0

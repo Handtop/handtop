@@ -143,6 +143,7 @@ class App:
         self.win.add(self.stack)
         self.status, self.check, self.busy = {}, None, False
         self.start_page = start_page
+        self.diagnostic_log = None
         self._show_busy("Reading the update state…")
         self.win.show_all()
         self._run(lambda: W.call("status"), self._status_done)
@@ -158,11 +159,14 @@ class App:
                 res = work()
             except Exception as e:          # noqa: BLE001 - shown, never a crash
                 res = {"ok": False, "error": str(e)}
-            GLib.idle_add(self._done, done, res)
+            GLib.idle_add(self._done, done, res, W.pin_diagnostic_log(res))
         threading.Thread(target=go, daemon=True).start()
 
-    def _done(self, done, res):
+    def _done(self, done, res, diagnostic_log):
         self.busy = False
+        if self.diagnostic_log is not None:
+            self.diagnostic_log.close()
+        self.diagnostic_log = diagnostic_log
         done(res)
         return False
 
@@ -602,3 +606,6 @@ def run(argv=None):
         app.loop.run()
     except KeyboardInterrupt:
         pass
+    finally:
+        if app.diagnostic_log is not None:
+            app.diagnostic_log.close()
