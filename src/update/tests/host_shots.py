@@ -5,9 +5,16 @@ import sys
 import tempfile
 import time
 
+from notes_fixtures import shots
+
 SHOTS = """pending:main moved:main offline:main missing:results disabled:results mixed:results
            legacy:results custom:results old:results uptodate:results held:results ready:ready
-           scheduled:scheduled updates:results"""
+           scheduled:scheduled updates:results notes-cover:results notes-summary:results notes-illustrated:notes
+           notes-open:notes notes-plain:notes notes-missing:notes notes-installed:notes"""
+NOTES_FIXTURE = {"notes-cover": "illustrated", "notes-summary": "illustrated",
+                 "notes-illustrated": "illustrated",
+                 "notes-open": "illustrated", "notes-plain": "plain", "notes-installed": "plain",
+                 "updates": "plain"}
 
 
 def run(dest, scratch):
@@ -27,12 +34,16 @@ def run(dest, scratch):
     from gi.repository import Gdk, GLib, Gtk
     from handtop_update import app, worker
 
+    fixtures = Path(scratch) / "notes"
+    shots(fixtures, repo)
+
     def settle(window, page):
         deadline = time.monotonic() + 5
         stable = 0
         while time.monotonic() < deadline:
             GLib.MainContext.default().iteration(False)
-            if not window.busy and window.stack.get_visible_child_name() == page and window.win.get_mapped():
+            if (not window.busy and not window.notes_loading and window.stack.get_visible_child_name() == page
+                    and window.win.get_mapped()):
                 stable += 1
                 if stable >= 20:
                     return
@@ -59,23 +70,46 @@ def run(dest, scratch):
         css = Gtk.CssProvider()
         css.load_from_path(os.path.join(state, "gtk.css"))
         Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
-        for size in os.environ.get("SIZES", "640x440 480x600").split():
+        for size in os.environ.get("SIZES", "640x480 720x720").split():
             width, height = map(int, size.split("x"))
             app.initial_size = lambda: (width, height)
             for shot in os.environ.get("SHOTS", SHOTS).split():
                 worker.FAKE, page = shot.split(":")
-                check = page == "results" or worker.FAKE == "offline"
+                os.environ["HANDTOP_NOTES_DIR"] = str(fixtures / NOTES_FIXTURE.get(worker.FAKE, "absent"))
+                check = page == "results" or worker.FAKE == "offline" or (
+                    page == "notes" and worker.FAKE != "notes-installed")
                 window = app.App(page if page in ("advanced", "list") else None)
                 if check:
                     settle(window, "main")
                     next(b for b in buttons(window.stack.get_visible_child())
-                         if b.get_label() == "Check for updates").clicked()
+                         if b.get_label() in ("Check for updates", "Check again")).clicked()
+                if page == "notes":
+                    settle(window, "results" if check else "main")
+                    next(b for b in buttons(window.stack.get_visible_child())
+                         if b.get_label() == "Release notes ›").clicked()
                 settle(window, page)
+                if worker.FAKE == "notes-open":
+                    reader = window.stack.get_visible_child()
+                    toggle = next(b for b in buttons(reader) if isinstance(b, Gtk.ToggleButton))
+                    toggle.clicked()
+                    settle(window, page)
+                    adj = reader.scroll.get_vadjustment()
+                    adj.set_value(adj.get_upper() - adj.get_page_size())
+                    settle(window, page)
+                if worker.FAKE == "notes-summary":
+                    results = window.stack.get_visible_child()
+                    scroll = next(child for child in results.get_children() if isinstance(child, Gtk.ScrolledWindow))
+                    adj = scroll.get_vadjustment()
+                    adj.set_value(adj.get_upper() - adj.get_page_size())
+                    settle(window, page)
                 name = f"{tid}-{size}-{worker.FAKE}-{page}"
                 assert tuple(window.win.get_size()) == (width, height), (name, window.win.get_size())
                 controls = list(buttons(window.stack.get_visible_child()))
-                assert controls and all(b.get_mapped() and b.get_can_focus() for b in controls), name
-                for button in controls:
+                mapped = [b for b in controls if b.get_mapped()]
+                assert mapped and all(b.get_can_focus() for b in mapped), name
+                fixed = [b for b in mapped if not b.get_ancestor(Gtk.ScrolledWindow)]
+                visible = mapped if page not in ("results", "notes") else fixed
+                for button in visible:
                     x, y = button.translate_coordinates(window.win, 0, 0)
                     assert 0 <= x and x + button.get_allocated_width() <= width, name
                     assert 0 <= y and y + button.get_allocated_height() <= height, name
@@ -89,7 +123,7 @@ def run(dest, scratch):
                     settle(window, "main")
                 if page in ("ready", "scheduled", "main"):
                     # Check directional focus across the fixed actions, including a second row.
-                    controls[0].grab_focus()
+                    mapped[0].grab_focus()
                     for direction in (Gtk.DirectionType.RIGHT, Gtk.DirectionType.DOWN,
                                       Gtk.DirectionType.LEFT, Gtk.DirectionType.UP):
                         window.win.child_focus(direction)

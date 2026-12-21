@@ -94,8 +94,10 @@ fi
 if command -v xvfb-run >/dev/null && /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
   xvfb-run -a /usr/bin/python3 -m unittest discover -s src/report/tests -p test_reporter_app.py \
     || bad "unittest (reporter app)"
+  GDK_BACKEND=x11 GSETTINGS_BACKEND=memory xvfb-run -a /usr/bin/python3 -m pytest -q -p no:cacheprovider \
+    src/update/tests/test_notes_ui.py || bad "pytest (Update GTK)"
 else
-  echo "xvfb-run or GTK missing for /usr/bin/python3: reporter app test skipped"
+  echo "xvfb-run or GTK missing for /usr/bin/python3: reporter and Update app tests skipped"
 fi
 # ---- APT Worker: exercise the route without contacting Pages or Cloudflare
 step "APT Worker and delivery probes"

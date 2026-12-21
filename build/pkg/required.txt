@@ -9,7 +9,8 @@ handtop-core       /usr/local/lib/rg35xxh-controls/handtop_controls/*.py        
 handtop-core       /usr/local/share/handtop/releases.tsv                         1
 handtop-core       /usr/local/share/handtop/boot/recovery.txt                    1
 handtop-core       /usr/local/share/handtop/boot/rg35xxh-input.conf              1
-handtop-desktop    /usr/local/lib/rg35xxh-update/handtop_update/*.py             4
+# Update app and the release notes reader.
+handtop-desktop    /usr/local/lib/rg35xxh-update/handtop_update/*.py             6
 # Per-output wallpaper renderer and session helper
 handtop-desktop    /usr/local/bin/rg35xxh-wallpaper                             1
 handtop-desktop    /usr/local/lib/rg35xxh-theme/handtop_theme/wallpaper.py      1

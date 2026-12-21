@@ -5,11 +5,11 @@ Updates are installed while the handheld restarts (a maintenance boot), never wh
 Code: `src/update/handtop_update` (installed to `/usr/local/lib/rg35xxh-update`). Every privileged step
 is the update worker's (`/usr/local/sbin/handtop-update`, through sudo): [../services/update.md](../services/update.md).
 
-Nothing runs in the background: opening the app only shows the current state, and it checks for updates when you tap **Check for updates**.
+Opening the app shows the current state. It checks for updates when you tap **Check for updates**.
 
 ## After installing Handtop
 
-Open **Update** and choose **Check for updates** again. An older card can reach a release that
+Open **Update** and choose **Check again** on the last-install card. An older card can reach a release that
 moves it to the new archive before it can see later releases. The reminder stays through an
 offline or failed check. It clears as soon as Update verifies the channel and finishes planning,
 even if there is nothing to download. Each install still needs your approval and a restart.
@@ -41,8 +41,9 @@ The app fills the available desktop space. Every page works with the pointer (st
   when that release needs a new image (only Debian's updates are offered then), Debian's updates as a
   count (**Show** lists name, old → new). **Download (size)**. A server that can't be reached is named
   ("Couldn't reach every update server (Debian security)"), never reported as "no updates".
-- **Downloading:** progress from the finished files in the cache, then "Checking the files and keeping the
-  current release for going back".
+- **Downloading:** APT reports progress by bytes, including packages still downloading. If that
+  reading is unavailable, Update counts finished files in the cache. Then it shows "Checking the
+  files and keeping the current release for going back".
 - **Ready to install** shows the Handtop version when the plan includes one, the package count
   and whether going back will be possible. Choose **Restart and
   install** (the desktop comes back), **Install and power off**, **Cancel update**, **Advanced ›**. A
@@ -57,6 +58,24 @@ The app fills the available desktop space. Every page works with the pointer (st
   app leaves it alone.
 
 One window at a time (`$XDG_RUNTIME_DIR/rg35xxh-update.lock`).
+
+## Release notes
+
+An offer shows the signed summary as a sentence and a list. When the release has a cover, Update
+adds it below the channel and download size as soon as it loads. **Release notes ›** opens details
+for that version, including any screenshots and known issues. Press A or tap a collapsed section
+to expand it. Links show their destination host and open in your browser when you activate them.
+Use the scrollbar or Up and Down to read, Left and Right to move between controls, and **Back**
+to return. You can go back while notes are loading.
+
+The main page, including the last-install card, offers notes for the installed release. Detailed
+notes are available for supported Handtop releases. Debian-only offers, development builds and
+“Test required” releases have no details control.
+
+Update reads the unsigned details and images from the release's GitHub assets. They are display-only,
+and the signed package summary is authoritative. If a document is missing, invalid or unavailable
+offline, the details page keeps the signed summary. A failed image leaves the rest of the notes
+readable. Checking, downloading and installing proceed independently.
 
 ## When Update can't plan the installation
 
@@ -102,5 +121,7 @@ Debian and High contrast use Handtop's.
   `battery`, `clock`, `pending`, `moved`, `mixed`, `missing`, `disabled`, `legacy`, `custom`, `held`, `old`).
   `tools/update-app-shots.sh` takes them in all ten themes. For just the app pages, run
   `bash tools/update-app-shots.sh --host` with GTK 3, PyGObject and Xvfb. It checks the action
-  buttons at two window sizes and saves each scenario separately under `work/screens/update/`.
+  buttons at 640×480 and 720×720 and saves each scenario separately under `work/screens/update/`.
+  Set `HANDTOP_NOTES_DIR` to a directory containing a preview's `handtop-notes.json` and images
+  when launching Update to preview local release notes.
 - The real path: [../services/update.md](../services/update.md), "Tests".

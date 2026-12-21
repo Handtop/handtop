@@ -6,7 +6,7 @@
 # work/screens/update/<theme>-<page>.png.
 #
 #   sudo SRC_WORK=/path/to/finished/work tools/update-app-shots.sh   (in a second checkout or worktree)
-#   tools/update-app-shots.sh --host  (unprivileged GTK pages under Xvfb, without the desktop)
+#   tools/update-app-shots.sh --host  (unprivileged GTK pages and notes scenarios under Xvfb)
 set -euo pipefail
 source "$(dirname "$(realpath "$0")")/../build/config.sh"
 if [ "${1:-}" = --host ]; then

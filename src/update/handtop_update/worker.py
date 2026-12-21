@@ -3,6 +3,7 @@ an unprivileged app may read. HANDTOP_UPDATE_FAKE=<scenario> replaces the worker
 (screenshots in every theme without a real update: tools/update-app-shots.sh)."""
 import fcntl
 import json
+import math
 import os
 import re
 import signal
@@ -12,6 +13,7 @@ import time
 WORKER = "/usr/local/sbin/handtop-update"
 STATE = "/var/lib/handtop-update"
 LOGDIR = "/var/log/handtop-update"
+DOWNLOAD_PROGRESS = "/run/handtop-update/download.json"
 FAKE = os.environ.get("HANDTOP_UPDATE_FAKE")
 # Longer than the worker's own limits (download: 3600 s for the plan + 1800 s for the kept release).
 TIMEOUTS = {"status": 60, "check": 900, "download": 6000, "schedule": 300, "cancel": 300, "channel": 300, "repair": 2400}
@@ -94,6 +96,26 @@ def installed_version():
         return None
 
 
+def installed_details():
+    """The version, release and signed-summary lines of the installed package."""
+    if FAKE:
+        if FAKE in ("notes-installed", "notes-dev", "pending"):
+            version = "0.5.1+dev" if FAKE == "notes-dev" else "0.5.1"
+            return version, "0.5.1", _CHECK["release_notes"]["lines"]
+        return "0.5.0", None, []
+    try:
+        p = subprocess.run(
+            ["dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${Version}\t${Handtop-Release}\t${Handtop-Changes}",
+             "handtop"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+        st, ver, release, changes = (p.stdout.split("\t", 3) + [""] * 3)[:4]
+        ver = ver.strip()
+        if not _fully_installed(st):
+            return ("%s (not fully installed)" % ver if ver else None), None, []
+        return ver or None, release.strip() or None, [line.strip() for line in changes.splitlines() if line.strip()]
+    except (OSError, subprocess.SubprocessError):
+        return None, None, []
+
+
 def reboot():
     """Ask systemd to restart (after a short pause for the screen to show it). None, or why it was refused."""
     if FAKE:
@@ -122,6 +144,29 @@ def downloaded_mb():
     except OSError:
         pass
     return total / (1 << 20)
+
+
+def download_percent(started):
+    """Recent apt progress for this download, or None for older workers or unavailable data."""
+    if FAKE:
+        return None
+    try:
+        with open(DOWNLOAD_PROGRESS, "rb") as file:
+            value = json.loads(file.read(256))
+        now = time.monotonic()
+        stamp, percent = value["time"], value["percent"]
+        if (type(stamp) in (int, float) and type(percent) in (int, float)
+                and math.isfinite(percent) and 0 <= percent <= 100
+                and max(started, now - 3) <= stamp <= now):
+            return percent
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        pass
+    return None
+
+
+def download_amount(total, started):
+    percent = download_percent(started)
+    return total * percent / 100 if percent is not None and total else downloaded_mb()
 
 
 def clock():

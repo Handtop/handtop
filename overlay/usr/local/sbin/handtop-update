@@ -72,6 +72,7 @@ FATSEQ = STATE + "/fat-seq"
 MARKER = "/system-update"
 MARKER_ETC = "/etc/system-update"     # systemd's second marker: only ever another updater's
 LOCK = "/run/handtop-update.lock"
+DOWNLOAD_PROGRESS = "/run/handtop-update/download.json"
 LOGDIR = "/var/log/handtop-update"
 LOG_KEEP = {"simulation": 5, "update": 10}
 FAT = "/boot/firmware"
@@ -425,10 +426,25 @@ def run(cmd, timeout, log=None, check=True, cwd=None, progress=None):
             text = f.read().decode("utf-8", "replace")
         p.stdout = text
     else:
+        status_fd = {}
+        if progress:
+            cmd = cmd[:2] + ["-o", "APT::Status-Fd=%d" % progress.fd] + cmd[2:]
+            status_fd["pass_fds"] = (progress.fd,)
         p = subprocess.Popen(cmd, env=APT_ENV, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, errors="replace", start_new_session=True)
+                             text=True, errors="replace", start_new_session=True, **status_fd)
         try:
-            out, _ = p.communicate(timeout=timeout)
+            if progress:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    try:
+                        out, _ = p.communicate(timeout=min(0.5, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        progress.show()
+            else:
+                out, _ = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             _stop_group(p)
             raise
@@ -1494,6 +1510,67 @@ def trial_rollback(plan, manifest, where=NEXT, live=False):
     return None
 
 
+def download_percent(line):
+    """Read one complete APT acquire-status record's overall percentage."""
+    match = re.match(rb"^dlstatus:[0-9]+:([0-9]{1,3}(?:\.[0-9]+)?):", line)
+    if match:
+        percent = float(match[1])
+        if 0 <= percent <= 100:
+            return percent
+    return None
+
+
+class DownloadProgress:
+    def __init__(self, fd):
+        self.fd = fd
+        self.offset = 0
+        self.last = float("-inf")
+
+    def show(self):
+        try:
+            data = os.pread(self.fd, 65536, self.offset)
+            complete, newline, _partial = data.rpartition(b"\n")
+            if not newline:
+                return
+            self.offset += len(complete) + 1
+            percent = None
+            for line in complete.split(b"\n"):
+                current = download_percent(line)
+                if current is not None:
+                    percent = current
+            if percent is None:
+                return
+            now = time.monotonic()
+            if now - self.last >= 0.5:
+                self.last = now
+                write_json(DOWNLOAD_PROGRESS, {"percent": percent, "time": now})
+        except OSError:
+            pass                           # Progress never decides the download outcome.
+
+
+def download_archives(cmd):
+    try:
+        directory = os.path.dirname(DOWNLOAD_PROGRESS)
+        os.makedirs(directory, exist_ok=True)
+        os.chmod(directory, 0o755)
+        unlink(DOWNLOAD_PROGRESS)
+        fd = os.memfd_create("handtop-apt-download")
+    except (AttributeError, OSError):
+        return run(cmd, timeout=3600)
+    try:
+        return run(cmd, timeout=3600, progress=DownloadProgress(fd))
+    finally:
+        for path in (DOWNLOAD_PROGRESS, DOWNLOAD_PROGRESS + ".new"):
+            try:
+                unlink(path)
+            except OSError:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def fetch_plan(inst, opts, held, what=("dist-upgrade",)):
     """Download the archives of a simulated transaction into the cache; each one's SHA-256 from the
     signed indexes is checked. Returns (packages with file/size/hash, MB)."""
@@ -1518,8 +1595,8 @@ def fetch_plan(inst, opts, held, what=("dist-upgrade",)):
         f = os.path.join(CACHE, p["file"])
         if os.path.exists(f) and not file_ok(f, p["algo"], p["hash"]):
             os.unlink(f)
-    run(["apt-get", "-q", "-y", "--no-remove", "-o", "Dir::Cache::archives=" + CACHE] + opts
-        + ["--download-only"] + list(what), timeout=3600)
+    download_archives(["apt-get", "-q", "-y", "--no-remove", "-o", "Dir::Cache::archives=" + CACHE] + opts
+                      + ["--download-only"] + list(what))
     verify_files(pkgs, CACHE)
     return pkgs, total
 

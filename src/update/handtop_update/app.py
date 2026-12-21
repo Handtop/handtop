@@ -5,7 +5,7 @@ and A; Escape (B) goes back to the main page.
              files), Check for updates, Advanced
   Results    Handtop's release and its notes, a "needs a new image" notice, Debian's updates (count,
              Show lists them), Download (size)
-  Download   progress (finished files in the cache), then "Preparing"
+  Download   apt's progress by bytes, then file checks and preparation
   Ready      what will be installed, whether going back is possible; Restart and install, Install and
              power off, Cancel update
   Scheduled  installs at the next restart: Restart now, Cancel update
@@ -23,6 +23,8 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import model as M  # noqa: E402
+from . import notes as N  # noqa: E402
+from . import notes_view as NV  # noqa: E402
 from . import worker as W  # noqa: E402
 
 RESTART_NOTE = "The screen can stay black for a minute or more before text appears. Don't switch off."
@@ -35,6 +37,11 @@ CSS = b"""
 .rg-section { font-size: 0.8em; font-weight: bold; opacity: 0.7; }
 .rg-dim { opacity: 0.75; }
 .rg-big { min-height: 36px; }
+.rg-notes-title { font-size: 1.2em; font-weight: bold; }
+.rg-notes-heading { font-size: 1.1em; font-weight: bold; }
+.rg-notes-subheading { font-weight: bold; }
+.rg-notes-link { padding: 3px 8px; }
+.rg-notes-link label { text-decoration-line: underline; }
 """
 
 
@@ -133,7 +140,7 @@ class App:
         self.win = Gtk.Window(title="Update")
         self.win.set_default_size(*initial_size())
         self.win.set_icon_name("rg35xxh-update")
-        self.win.connect("destroy", lambda *a: self.loop.quit())
+        self.win.connect("destroy", self._destroy)
         # While the worker is busy (scheduling, then the restart request) the window stays: closing it
         # would end the thread that asks for the restart (review 2026-11-26 #53).
         self.win.connect("delete-event", lambda *a: self.busy)
@@ -144,6 +151,11 @@ class App:
         self.status, self.check, self.busy = {}, None, False
         self.start_page = start_page
         self.diagnostic_log = None
+        self.notes_loading = False
+        self._notes_cancel = None
+        self._notes_source = None
+        self._notes_return = None
+        self._offer_cover = None
         self._show_busy("Reading the update state…")
         self.win.show_all()
         self._run(lambda: W.call("status"), self._status_done)
@@ -175,19 +187,132 @@ class App:
         return False
 
     def _set(self, name, widget):
+        previous = self.stack.get_visible_child()
+        previous_name = self.stack.get_visible_child_name()
+        self._cancel_notes()
+        if previous_name == "results" and self._offer_cover is not None:
+            self._offer_cover.clear()
+            if name != "notes":
+                self._offer_cover = None
         old = self.stack.get_child_by_name(name)
-        if old:
-            self.stack.remove(old)
-        self.stack.add_named(widget, name)
-        widget.show_all()
+        if old is not widget:
+            if old:
+                self.stack.remove(old)
+            self.stack.add_named(widget, name)
+            widget.show_all()
         self.stack.set_visible_child_name(name)
+        if previous_name == "notes" and previous is not widget:
+            self._notes_return = None
+            previous.destroy()
+
+    def _destroy(self, _window):
+        self._cancel_notes()
+        self.loop.quit()
 
     def _key(self, _w, ev):
-        if ev.keyval == Gdk.KEY_Escape and not self.busy and self.stack.get_visible_child_name() not in (
-                "main", "ready", "scheduled", "foreign"):
+        page = self.stack.get_visible_child_name()
+        if page == "notes":
+            reader = self.stack.get_visible_child()
+            if ev.keyval == Gdk.KEY_Escape:
+                self._close_notes()
+                return True
+            if ev.keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
+                reader.move_focus(ev.keyval == Gdk.KEY_Right)
+                return True
+            return reader.scroll_key(ev.keyval)
+        if ev.keyval == Gdk.KEY_Escape and not self.busy and page not in ("main", "ready", "scheduled", "foreign"):
             self.refresh()
             return True
         return False
+
+    # ---- release notes ----------------------------------------------------------------------------
+
+    def _cancel_notes(self):
+        if self._notes_cancel is not None:
+            self._notes_cancel.set()
+            self._notes_cancel = None
+        self.notes_loading = False
+
+    def _source_for(self, release):
+        if self._notes_source is None or self._notes_source.release != release:
+            self._notes_source = N.Source(release)
+        return self._notes_source
+
+    def _load_notes(self, work, done):
+        """Run display-only work without changing the update worker's busy state."""
+        cancelled = self._notes_cancel = threading.Event()
+        self.notes_loading = True
+
+        def apply(callback, *args):
+            if not cancelled.is_set():
+                callback(*args)
+            return False
+
+        def go():
+            def post(callback, *args):
+                if not cancelled.is_set():
+                    GLib.idle_add(apply, callback, *args)
+
+            result = work(cancelled, post)
+
+            def finished():
+                self.notes_loading = False
+                done(result)
+
+            post(finished)
+
+        threading.Thread(target=go, daemon=True).start()
+
+    def _load_offer_cover(self, release, slot):
+        source = self._source_for(release)
+
+        def work(cancelled, _post):
+            doc = source.document(cancelled)
+            cover = (doc or {}).get("cover")
+            return cover, source.image(cover, cancelled) if cover else None
+
+        def done(result):
+            cover, pixbuf = result
+            if pixbuf is not None:
+                slot.show_image(pixbuf, cover["alt"])
+
+        self._load_notes(work, done)
+
+    def _notes_button(self, release, lines):
+        button = _button("Release notes ›", lambda: self._open_notes(release, lines, button))
+        return button
+
+    def _open_notes(self, release, lines, button):
+        self._notes_return = (self.stack.get_visible_child_name(), self.stack.get_visible_child(), button, release)
+        source = self._source_for(release)
+        page = NV.NotesPage(release, lines, self._close_notes)
+        self._set("notes", page)
+        page.back.grab_focus()
+
+        def show(doc):
+            slots = page.show_document(doc)
+            if not slots:
+                return
+
+            def images(cancelled, post):
+                for image, slot in slots:
+                    if cancelled.is_set():
+                        break
+                    pixbuf = source.image(image, cancelled)
+                    if pixbuf is not None:
+                        post(slot.show_image, pixbuf, image["alt"])
+
+            self._load_notes(images, lambda _result: None)
+
+        self._load_notes(lambda cancelled, _post: source.document(cancelled), show)
+
+    def _close_notes(self):
+        name, page, button, release = self._notes_return
+        self._notes_return = None
+        self._set(name, page)
+        button.grab_focus()
+        if name == "results" and self._offer_cover is not None:
+            self._load_offer_cover(release, self._offer_cover)
 
     def _error_box(self, text, title=None):
         """A problem, in the theme's own colours with its "update failed" picture (no fixed red: Pocket,
@@ -245,16 +370,15 @@ class App:
          "advanced": self._advanced, "results": lambda: self._do_check(),
          "list": lambda: self._do_check(show_list=True)}.get(page, self._main)()
 
-    def _header(self, p):
-        ver = W.installed_version()
+    def _header(self, p, version, release):
         ch = self.status.get("channel") or "stable"
-        p.pack_start(_title("Handtop %s" % M.short_version(ver, W.installed_release())), False, False, 0)
+        p.pack_start(_title("Handtop %s" % M.short_version(version, release)), False, False, 0)
         p.pack_start(_label("Channel: %s" % ("testing (early builds)" if ch == "testing" else "stable"),
                             dim=True), False, False, 0)
 
     def _result_card(self, p):
-        res = M.result_text(self.status.get("last_result"),
-                            self.status.get("check_again") and not self.status.get("migration_kept"))
+        check_again = M.can_check_again(self.status)
+        res = M.result_text(self.status.get("last_result"), check_again)
         if not res:
             return
         title, body, err = res
@@ -274,8 +398,14 @@ class App:
             box.pack_start(_label(markup="<b>%s</b>" % GLib.markup_escape_text(title)), False, False, 0)
             if body:
                 box.pack_start(_label(body), False, False, 0)
+        action = None
+        if check_again:
+            action = _button("Check again", self._do_check, suggested=True)
+            action.set_halign(Gtk.Align.START)
+            box.pack_start(action, False, False, 0)
         p.pack_start(box, False, False, 0)
         self._mark_seen()
+        return action
 
     def _mark_seen(self):
         t = (self.status.get("last_result") or {}).get("time")
@@ -291,8 +421,9 @@ class App:
 
     def _main(self, error=None):
         p, body = _framed()
-        self._header(body)
-        self._result_card(body)
+        version, release, lines = W.installed_details()
+        self._header(body, version, release)
+        check_again = self._result_card(body)
         if error:
             body.pack_start(self._error_box(error)[0], False, False, 0)
         pend = M.boot_pending_text(self.status.get("boot_pending"))
@@ -309,13 +440,20 @@ class App:
                             "you use it. Checking needs Wi-Fi.", dim=True), False, False, 0)
         row = Gtk.Box(spacing=8)
         row.pack_start(_button("Advanced ›", self._advanced), False, False, 0)
-        row.pack_end(_button("Check for updates", self._do_check, suggested=True), False, False, 0)
+        if not check_again:
+            row.pack_end(_button("Check for updates", self._do_check, suggested=True), False, False, 0)
+        if version == release and N.supported_release(release):
+            row.pack_end(self._notes_button(release, lines), False, False, 0)
         p.pack_end(row, False, False, 0)
         self._set("main", p)
+        if check_again:
+            check_again.grab_focus()
 
     # ---- check ----------------------------------------------------------------------------------------
 
     def _do_check(self, show_list=False):
+        # A fresh check can discover notes published since the previous offer.
+        self._notes_source = None
         self._show_busy("Checking the clock…")
 
         def work():
@@ -348,6 +486,10 @@ class App:
 
     def _results(self, show_list=False):
         s = M.summarize(self.check)
+        notes_release = s["notes_release"] if N.supported_release(s["notes_release"]) else None
+        if self._notes_source is not None and self._notes_source.release != notes_release:
+            self._notes_source = None
+        cover = None
         p = _page()
         if s["all_clear"]:
             p, body = _framed()
@@ -368,8 +510,13 @@ class App:
             body.pack_start(heading("No updates found in the lists checked"), False, False, 0)
         if s["handtop_release"]:
             body.pack_start(_title("Handtop %s" % s["handtop_release"]), False, False, 0)
-            for line in s["notes"]:
-                body.pack_start(_label("•  " + line), False, False, 0)
+            if notes_release:
+                channel = (s["channel"] or self.status.get("channel") or "stable").capitalize()
+                body.pack_start(_label("%s channel · %s to download" % (channel, M.mb(s["download_mb"])),
+                                       dim=True), False, False, 0)
+                cover = NV.ImageSlot()
+                body.pack_start(cover, False, False, 0)
+            NV.summary(body, s["notes"])
         if s["new_image"]:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             box.get_style_context().add_class("rg-card")
@@ -397,27 +544,37 @@ class App:
             body.pack_start(listbox, False, False, 0)
         for w in s["warnings"]:
             body.pack_start(_label(w, dim=True), False, False, 0)
-        p.pack_start(_scrolled(body), True, True, 0)
+        scroll = _scrolled(body)
+        if notes_release:
+            scroll.set_overlay_scrolling(False)
+        p.pack_start(scroll, True, True, 0)
         row = Gtk.Box(spacing=8)
         row.pack_start(_button("Back", self.refresh), False, False, 0)
+        if notes_release:
+            row.pack_start(self._notes_button(notes_release, s["notes"]), False, False, 0)
         if not s["nothing"]:            # e.g. a new image is needed and Debian has nothing new
             row.pack_end(_button("Download (%s)" % M.mb(s["download_mb"]), self._do_download, suggested=True),
                          False, False, 0)
         p.pack_end(row, False, False, 0)
         self._set("results", p)                       # shows everything ...
         if s["debian"] and not show_list:
-            listbox.hide()                                # ... so the list is hidden afterwards
+            listbox.hide()                            # ... so the list is hidden afterwards
+        self._offer_cover = cover
+        if cover is not None:
+            self._load_offer_cover(notes_release, cover)
 
     # ---- download --------------------------------------------------------------------------------------
 
     def _do_download(self):
         total = (self.check or {}).get("download_mb") or 0
         self._show_busy("Downloading…", progress=True)
+        started = time.monotonic()
+        bar = self.busy_bar
 
         def tick():
-            if self.stack.get_visible_child_name() != "busy" or not self.busy_bar:
+            if self.stack.get_visible_child_name() != "busy" or self.busy_bar is not bar:
                 return False
-            got = W.downloaded_mb()
+            got = W.download_amount(total, started)
             if total and got < total:
                 self.busy_bar.set_fraction(min(1.0, got / total))
                 self.busy_label.set_text("Downloading… %s of %s" % (M.mb(got), M.mb(total)))

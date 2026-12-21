@@ -64,6 +64,7 @@ def summarize(check):
         "channel": coverage.get("channel"),
         "all_clear": not (ups or notice or warnings or check.get("new_image_needed")),
         "handtop_release": notes.get("release") or (short_version(meta["new"]) if meta else None),
+        "notes_release": notes.get("release") if meta and meta["new"] == notes.get("release") else None,
         "handtop_count": len(handtop),
         "notes": notes.get("lines") or [],
         "debian": [(u["name"], u.get("old") or "new", u["new"]) for u in debian],
@@ -82,6 +83,12 @@ def page_for(status):
     if status.get("downloaded") and status.get("kind") == "update":
         return "ready"
     return "main"
+
+
+def can_check_again(status):
+    res = status.get("last_result") or {}
+    return bool(status.get("check_again") and not status.get("migration_kept") and res.get("ok")
+                and not safe_text((res.get("message") or "").strip()).startswith("back to the previous"))
 
 
 def result_text(res, check_again=False):
