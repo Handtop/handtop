@@ -186,6 +186,7 @@ generated        /usr/bin/nawk
 generated        /usr/bin/c89
 generated        /usr/bin/c99
 generated        /usr/bin/cc
+generated        /usr/bin/c++
 generated        /usr/bin/editor
 generated        /usr/bin/pager
 generated        /usr/bin/pico
