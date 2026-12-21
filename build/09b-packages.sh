@@ -52,11 +52,6 @@ cp "$PKG_OUT"/handtop*.deb "$ROOTFS/tmp/handtop-pkg/"
 # the version installed earlier in this build is still on the mirror unless Debian published a point
 # release during the build (then the build stops: run it again).
 in_chroot "apt-get update -qq" || die "apt-get update failed (needed for Debian's copies of the diverted files)"
-# The test harnesses can repackage older finished roots created before 04 installed build-essential.
-if [ "${HANDTOP_REPACKAGE:-0}" = 1 ] &&
-   [ "$(in_chroot "dpkg-query -W -f='\${Status}' build-essential" 2>/dev/null)" != 'install ok installed' ]; then
-  in_chroot "apt-get install -y -qq --no-remove --no-install-recommends build-essential && apt-get clean"
-fi
 grep -v '^[[:space:]]*#' "$TOP/build/pkg/diversions.txt" | while read -r _pkg path owner; do
   [ -n "$path" ] || continue
   dl="$ROOTFS/tmp/handtop-pkg/debian-$owner"
@@ -111,6 +106,10 @@ autoremove=$(in_chroot "apt-get -s autoremove --purge") || die "cannot simulate 
 if grep -Eq '^(Remv|Purg) build-essential(:[^[:space:]]+)?([[:space:]]|$)' <<<"$autoremove"; then
   die "apt autoremove would remove build-essential"
 fi
+# A check killed before its cleanup (SIGKILL, power cut) must not leave files in a reused root.
+for old in "$ROOTFS"/tmp/handtop-toolchain.*; do
+  [ -d "$old" ] && [ ! -L "$old" ] && safe_rm -r "$old"
+done
 (
   smoke=$(mktemp -d "$ROOTFS/tmp/handtop-toolchain.XXXXXX")
   trap 'safe_rm -r "$smoke"' EXIT

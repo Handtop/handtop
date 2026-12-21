@@ -59,9 +59,7 @@ chmod 0440 "$ROOTFS"/etc/sudoers.d/rg35xxh-*
 echo "== release 1: the packages 09b builds and installs"
 # 09b mounts this private rootfs too. Include any mounts it leaves on failure.
 CHROOT_STARTED=1
-export HANDTOP_REPACKAGE=1
 HANDTOP_FFMPEG_PKGS="$SRC_WORK/pkg-ffmpeg" "$TOP/build/09b-packages.sh"
-unset HANDTOP_REPACKAGE
 V1=$(chroot "$ROOTFS" dpkg-query -W -f '${Version}' handtop)
 FF1="$FFMPEG_HANDTOP_VERSION"
 FF2="${FFMPEG_DEBIAN_VERSION}+handtop$((FFMPEG_HANDTOP_REV + 1))"
