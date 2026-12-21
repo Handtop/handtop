@@ -253,7 +253,10 @@ class App:
                 if not cancelled.is_set():
                     GLib.idle_add(apply, callback, *args)
 
-            result = work(cancelled, post)
+            try:
+                result = work(cancelled, post)
+            except Exception:
+                result = None          # Display the same fallback as an unavailable asset.
 
             def finished():
                 self.notes_loading = False
@@ -272,6 +275,8 @@ class App:
             return cover, source.image(cover, cancelled) if cover else None
 
         def done(result):
+            if result is None:
+                return
             cover, pixbuf = result
             if pixbuf is not None:
                 slot.show_image(pixbuf, cover["alt"])
@@ -298,7 +303,10 @@ class App:
                 for image, slot in slots:
                     if cancelled.is_set():
                         break
-                    pixbuf = source.image(image, cancelled)
+                    try:
+                        pixbuf = source.image(image, cancelled)
+                    except Exception:
+                        continue        # One failed image must not prevent the next from loading.
                     if pixbuf is not None:
                         post(slot.show_image, pixbuf, image["alt"])
 
@@ -570,16 +578,27 @@ class App:
         self._show_busy("Downloading…", progress=True)
         started = time.monotonic()
         bar = self.busy_bar
+        checking_files = False
 
         def tick():
+            nonlocal checking_files
             if self.stack.get_visible_child_name() != "busy" or self.busy_bar is not bar:
                 return False
-            got = W.download_amount(total, started)
-            if total and got < total:
-                self.busy_bar.set_fraction(min(1.0, got / total))
-                self.busy_label.set_text("Downloading… %s of %s" % (M.mb(got), M.mb(total)))
-            else:
-                self.busy_bar.pulse()
+            if not checking_files:
+                percent = W.download_percent(started)
+                if percent is not None:
+                    fraction = percent / 100
+                    label = "Downloading… %d %%" % percent
+                else:
+                    got = W.downloaded_mb()
+                    fraction = got / total if total else 1.0
+                    label = "Downloading… %s of %s" % (M.mb(got), M.mb(total))
+                checking_files = fraction >= 1.0
+                if not checking_files:
+                    bar.set_fraction(max(bar.get_fraction(), fraction))
+                    self.busy_label.set_text(label)
+            if checking_files:
+                bar.pulse()
                 self.busy_label.set_text("Checking the files and keeping the current release for going back…")
             return True
         GLib.timeout_add(500, tick)

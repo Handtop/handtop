@@ -7,6 +7,7 @@ import math
 import os
 import re
 import signal
+import stat
 import subprocess
 import time
 
@@ -151,8 +152,17 @@ def download_percent(started):
     if FAKE:
         return None
     try:
-        with open(DOWNLOAD_PROGRESS, "rb") as file:
-            value = json.loads(file.read(256))
+        fd = os.open(DOWNLOAD_PROGRESS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+                return None
+            data = os.read(fd, 257)
+        finally:
+            os.close(fd)
+        if len(data) > 256:
+            return None
+        value = json.loads(data)
         now = time.monotonic()
         stamp, percent = value["time"], value["percent"]
         if (type(stamp) in (int, float) and type(percent) in (int, float)
@@ -162,11 +172,6 @@ def download_percent(started):
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         pass
     return None
-
-
-def download_amount(total, started):
-    percent = download_percent(started)
-    return total * percent / 100 if percent is not None and total else downloaded_mb()
 
 
 def clock():

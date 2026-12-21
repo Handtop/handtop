@@ -24,6 +24,13 @@ def worker(monkeypatch, tmp_path):
         monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace())
     loader.exec_module(module)
     module.DOWNLOAD_PROGRESS = str(tmp_path / "run" / "download.json")
+
+    # The scratch directory is owned by the test runner. Keep the real mode and file type.
+    def root_owned(path):
+        info = os.lstat(path)
+        return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+
+    module.os = SimpleNamespace(**dict(vars(os), lstat=root_owned))
     return module
 
 
@@ -41,7 +48,7 @@ def test_parse_acquire_progress(worker, record, expected):
 @pytest.mark.skipif(not hasattr(os, "pread"), reason="Linux status fd")
 def test_partial_throttled_atomic_and_readable(worker, tmp_path, monkeypatch):
     path = Path(worker.DOWNLOAD_PROGRESS)
-    path.parent.mkdir()
+    path.parent.mkdir(mode=0o755)
     clock = Mock(side_effect=[20.0, 20.3, 20.5])
     worker.time = SimpleNamespace(monotonic=clock)
     rename = os.rename
@@ -94,7 +101,7 @@ def test_progress_cleanup(worker, fails):
         return "downloaded"
 
     worker.run = download
-    path.parent.mkdir()
+    path.parent.mkdir(mode=0o755)
     path.write_text("stale")
     if fails:
         with pytest.raises(worker.Fail):
@@ -121,24 +128,131 @@ def test_download_inherits_fd_and_updates_while_child_runs(worker, tmp_path):
     assert not Path(worker.DOWNLOAD_PROGRESS).exists()
 
 
-def test_app_progress_or_finished_files(worker, tmp_path, monkeypatch):
+@pytest.mark.skipif(not hasattr(os, "memfd_create"), reason="Linux progress directory")
+@pytest.mark.parametrize("kind", ["symlink", "file", "wrong-owner", "writable"])
+def test_worker_skips_unsafe_progress_directory(worker, tmp_path, monkeypatch, kind):
+    directory = Path(worker.DOWNLOAD_PROGRESS).parent
+    target = tmp_path / "target"
+    target.mkdir(mode=0o700)
+    sentinel = target / "download.json"
+    sentinel.write_text("keep")
+    if kind == "symlink":
+        directory.symlink_to(target, target_is_directory=True)
+    elif kind == "file":
+        directory.write_text("keep")
+    else:
+        directory.mkdir(mode=0o755)
+        if kind == "wrong-owner":
+            mode = directory.stat().st_mode
+            monkeypatch.setattr(worker.os, "lstat", Mock(return_value=SimpleNamespace(st_mode=mode, st_uid=1000)))
+        else:
+            directory.chmod(0o777)
+    worker.run = Mock(return_value="downloaded")
+    assert worker.download_archives(["apt-get"]) == "downloaded"
+    worker.run.assert_called_once_with(["apt-get"], timeout=3600)
+    assert sentinel.read_text() == "keep" and stat.S_IMODE(target.stat().st_mode) == 0o700
+    if kind == "file":
+        assert directory.read_text() == "keep"
+
+
+@pytest.mark.skipif(not hasattr(os, "memfd_create"), reason="Linux progress file")
+@pytest.mark.parametrize("kind", ["symlink", "fifo", "hardlink"])
+def test_worker_clears_stale_staging_file_without_opening_it(worker, tmp_path, monkeypatch, kind):
+    final = Path(worker.DOWNLOAD_PROGRESS)
+    temp = final.with_suffix(".json.new")
+    sentinel = tmp_path / "sentinel"
+    sentinel.write_text("keep")
+    final.parent.mkdir(mode=0o755)
+    if kind == "symlink":
+        temp.symlink_to(sentinel)
+    elif kind == "fifo":
+        os.mkfifo(temp)
+    else:
+        os.link(sentinel, temp)
+
+    def open_staging(path, *args, **kwargs):
+        if Path(path) == temp:
+            assert not os.path.lexists(path), "refuse to open the stale staging entry"
+        return os.open(path, *args, **kwargs)
+
+    def download(_cmd, *, timeout, progress):
+        os.write(progress.fd, b"dlstatus:1:28.1:downloading\n")
+        progress.show()
+        assert json.loads(final.read_text())["percent"] == 28.1
+        return "downloaded"
+
+    monkeypatch.setattr(worker.os, "open", open_staging)
+    worker.run = download
+    assert worker.download_archives(["apt-get"]) == "downloaded"
+    assert sentinel.read_text() == "keep"
+    assert not list(final.parent.iterdir())
+
+
+@pytest.fixture
+def app_progress(worker, monkeypatch):
     from handtop_update import worker as app_worker
 
     monkeypatch.setattr(app_worker, "FAKE", None)
     path = Path(worker.DOWNLOAD_PROGRESS)
     path.parent.mkdir()
     monkeypatch.setattr(app_worker, "DOWNLOAD_PROGRESS", str(path))
-    finished = Mock(return_value=7.0)
-    monkeypatch.setattr(app_worker, "downloaded_mb", finished)
+
+    def root_owned(fd):
+        return SimpleNamespace(st_mode=os.fstat(fd).st_mode, st_uid=0)
+
+    monkeypatch.setattr(app_worker, "os", SimpleNamespace(**dict(vars(os), fstat=root_owned)))
+    return app_worker, path
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="Linux progress file")
+def test_app_progress_requires_fresh_bounded_record(app_progress):
+    app_worker, path = app_progress
     now = time.monotonic()
-    path.write_text(json.dumps({"time": now, "percent": 32.5}))
-    assert app_worker.download_amount(100, now - 1) == 32.5
-    finished.assert_not_called()
-    assert app_worker.download_amount(100, now + 1) == 7.0
+    valid = json.dumps({"time": now, "percent": 32.5})
+    path.write_text(valid)
+    assert app_worker.download_percent(now - 1) == 32.5
+    assert app_worker.download_percent(now + 1) is None
     for bad in ({"time": now - 4, "percent": 25}, {"time": now, "percent": "60"},
                 {"time": now, "percent": float("nan")}, {"time": now, "percent": 101},
                 {"time": now + 100, "percent": 25}, None):
         path.write_text(json.dumps(bad))
-        assert app_worker.download_amount(100, now - 15) == 7.0
+        assert app_worker.download_percent(now - 15) is None
+    path.write_text(valid.ljust(257))
+    assert app_worker.download_percent(now - 15) is None
     path.unlink()
-    assert app_worker.download_amount(100, now - 15) == 7.0
+    assert app_worker.download_percent(now - 15) is None
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="Linux progress file")
+def test_app_rejects_a_link_or_non_root_file_before_reading(app_progress, monkeypatch):
+    app_worker, path = app_progress
+    now = time.monotonic()
+    target = path.with_name("target.json")
+    target.write_text(json.dumps({"time": now, "percent": 32.5}))
+    read = Mock(side_effect=AssertionError("untrusted file reached read"))
+    monkeypatch.setattr(app_worker.os, "read", read)
+    path.symlink_to(target)
+    assert app_worker.download_percent(now - 1) is None
+    path.unlink()
+    target.rename(path)
+    monkeypatch.setattr(app_worker.os, "fstat",
+                        Mock(return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=1000)))
+    assert app_worker.download_percent(now - 1) is None
+    read.assert_not_called()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Linux FIFO")
+def test_app_progress_fifo_does_not_block(app_progress):
+    app_worker, path = app_progress
+    os.mkfifo(path)
+    # A subprocess deadline keeps a regression to blocking open from hanging the suite.
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from handtop_update import worker
+worker.FAKE = None
+worker.DOWNLOAD_PROGRESS = sys.argv[2]
+assert worker.download_percent(0) is None
+"""
+    subprocess.run([sys.executable, "-c", script, str(Path(app_worker.__file__).resolve().parents[1]), str(path)],
+                   check=True, timeout=4)

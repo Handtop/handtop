@@ -3,10 +3,12 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from threading import Event
 from unittest.mock import Mock
+import zlib
 
 import pytest
 
@@ -67,6 +69,8 @@ def test_wrong_release_and_malformed_json():
     {"type": "paragraph", "text": "not runs"},
     {"type": "paragraph", "text": [{"text": "a", "bold": 1}]},
     {"type": "paragraph", "text": [{"text": "a", "link": "http://example.com/"}]},
+    {"type": "paragraph", "text": [{"text": "a", "link": "https://user:pw@example.com/"}]},
+    {"type": "paragraph", "text": [{"text": "a", "link": "https://@example.com/"}]},
     {"type": "paragraph", "text": [{"text": "a", "link": "https://example.com/" + "a" * 281}]},
     {"type": "paragraph", "text": [{"text": "a", "link": "https:///absent"}]},
     {"type": 5},
@@ -181,10 +185,62 @@ def test_bad_image_bytes_and_digest(tmp_path, monkeypatch):
     N._decode_image.assert_not_called()
 
 
+def _chunk(kind, payload):
+    return (struct.pack(">I", len(payload)) + kind + payload
+            + struct.pack(">I", zlib.crc32(kind + payload)))
+
+
+@pytest.mark.parametrize("case", ["compressed-text", "wrong-dimensions", "late-IHDR", "truncated",
+                                  "chunk-length", "trailing", "nonempty-IEND"])
+def test_invalid_png_stays_out_of_decoder(tmp_path, monkeypatch, case):
+    monkeypatch.setenv("HANDTOP_NOTES_DIR", str(tmp_path))
+    decoder = Mock()
+    monkeypatch.setattr(N, "_decode_image", decoder)
+    data = png()
+    header, pixels = data[:33], data[33:]
+    cases = {
+        "compressed-text": header + _chunk(b"zTXt", b"Note\0\0" + zlib.compress(b"Test note")) + pixels,
+        "wrong-dimensions": png(7, 6),
+        "late-IHDR": data[:8] + pixels[:-12] + data[8:33] + pixels[-12:],
+        "truncated": data[:-1],
+        "chunk-length": header + struct.pack(">I", len(data)) + pixels[4:],
+        "trailing": data + b"x",
+        "nonempty-IEND": data[:-12] + _chunk(b"IEND", b"x"),
+    }
+    invalid = cases[case]
+    image = image_metadata(invalid)
+    (tmp_path / image["file"]).write_bytes(invalid)
+    assert N.Source(RELEASE).image(image, Event()) is None
+    decoder.assert_not_called()
+
+
+def test_jpeg_stream_checks_the_first_real_eoi(tmp_path, monkeypatch):
+    monkeypatch.setenv("HANDTOP_NOTES_DIR", str(tmp_path))
+    decoder = Mock()
+    monkeypatch.setattr(N, "_decode_image", decoder)
+    # Marker-stream fixture with a segment containing EOI bytes, escaped scan bytes, a
+    # restart marker and a second scan. Pixel decoding is exercised separately below.
+    start = b"\xff\xd8\xff\xe0\x00\x04\xff\xd9"
+    scan = b"\xff\xda\x00\x02" + b"\x34\xff\x00\xd9\xff\xd0\x12"
+    jpeg = start + scan + scan + b"\xff\xff\xd9"
+    for data in (jpeg + b"trailing\xff\xd9", jpeg[:-1], start[:6] + b"\x01",
+                 b"\xff\xd8\xff\xe0\x00\x01\xff\xd9"):
+        image = image_metadata(data, "handtop-notes-cover.jpg")
+        (tmp_path / image["file"]).write_bytes(data)
+        assert N.Source(RELEASE).image(image, Event()) is None
+    decoder.assert_not_called()
+    image = image_metadata(jpeg, "handtop-notes-cover.jpg")
+    (tmp_path / image["file"]).write_bytes(jpeg)
+    assert N.Source(RELEASE).image(image, Event()) is decoder.return_value
+
+
 @pytest.mark.skipif(not hasattr(os, "memfd_create"), reason="uses an anonymous Linux file")
 def test_image_type_dimensions_and_corrupt_pixels(tmp_path, monkeypatch):
     gi = pytest.importorskip("gi")
-    gi.require_version("GdkPixbuf", "2.0")
+    try:
+        gi.require_version("GdkPixbuf", "2.0")
+    except ValueError as exc:
+        pytest.skip(str(exc))
     pytest.importorskip("gi.repository.GdkPixbuf")
     monkeypatch.setenv("HANDTOP_NOTES_DIR", str(tmp_path))
     data = png()

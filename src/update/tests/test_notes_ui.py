@@ -10,8 +10,12 @@ from unittest.mock import Mock
 import pytest
 
 gi = pytest.importorskip("gi")
-gi.require_version("Gdk", "3.0")
-gi.require_version("Gtk", "3.0")
+try:
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+except ValueError as exc:
+    pytest.skip(str(exc), allow_module_level=True)
 from gi.repository import Gdk, GLib, Gtk
 
 if not Gtk.init_check()[0]:
@@ -138,6 +142,48 @@ def test_unavailable_notes_keep_signed_summary(preview):
     text = labels(window.stack.get_visible_child())
     assert notes_view.UNAVAILABLE in text
     assert all(line in text for line in worker._CHECK["release_notes"]["lines"])
+
+
+def test_unexpected_read_error_ends_offer_and_details_loads(preview, monkeypatch):
+    fetch = Mock(side_effect=RuntimeError("fixture read failed unexpectedly"))
+    monkeypatch.setattr(notes.Source, "document", fetch)
+    window = preview(page="results")
+    settled(window, "results")
+    assert not window._offer_cover.get_visible()
+    find_button(window.stack.get_visible_child(), "Release notes ›").clicked()
+    settled(window, "notes")
+    text = labels(window.stack.get_visible_child())
+    assert notes_view.UNAVAILABLE in text
+    assert all(line in text for line in worker._CHECK["release_notes"]["lines"])
+    assert fetch.call_count == 2
+
+
+def test_unexpected_image_error_drops_only_that_image(preview, monkeypatch, tmp_path):
+    doc = document()
+    data = png()
+    doc["cover"] = image_metadata(data)
+    section = image_metadata(data, "handtop-notes-1.png")
+    doc["sections"][0]["blocks"].append(dict(section, type="image"))
+    write_document(tmp_path, doc)
+    (tmp_path / section["file"]).write_bytes(data)
+    real = notes.Source.image
+
+    def load_image(source, image, cancelled):
+        if image["file"] == doc["cover"]["file"]:
+            raise AttributeError("fixture decoder unavailable for cover")
+        return real(source, image, cancelled)
+
+    monkeypatch.setattr(notes.Source, "image", load_image)
+    window = preview(page="results")
+    settled(window, "results")
+    assert not window._offer_cover.get_visible()
+    find_button(window.stack.get_visible_child(), "Release notes ›").clicked()
+    settled(window, "notes")
+    reader = window.stack.get_visible_child()
+    assert doc["title"] in labels(reader)
+    assert notes_view.UNAVAILABLE not in labels(reader)
+    slots = [slot for slot in walk(reader) if isinstance(slot, notes_view.ImageSlot)]
+    assert [bool(slot.get_children()) for slot in slots] == [False, True]
 
 
 def test_back_during_fetch(preview, monkeypatch):
@@ -284,10 +330,19 @@ def test_download_tick_uses_live_progress_and_keeps_second_phase(preview, monkey
     monkeypatch.setattr(window, "_run", run)
     timer = Mock()
     monkeypatch.setattr(app.GLib, "timeout_add", timer)
-    amount = Mock(side_effect=[11, 50])
-    monkeypatch.setattr(worker, "download_amount", amount)
+    percent = Mock(side_effect=[40, None, 35, None, 65, 100])
+    finished = Mock(side_effect=[11, 30])
+    monkeypatch.setattr(worker, "download_percent", percent)
+    monkeypatch.setattr(worker, "downloaded_mb", finished)
     window._do_download()
     _, tick = timer.call_args.args
-    assert tick() and window.busy_bar.get_fraction() == 0.22
+    assert tick() and window.busy_bar.get_fraction() == 0.4
+    assert window.busy_label.get_text() == "Downloading… 40 %"
+    assert tick() and window.busy_bar.get_fraction() == 0.4
     assert "11.0 MB of 50.0 MB" in window.busy_label.get_text()
+    assert tick() and window.busy_bar.get_fraction() == 0.4
+    assert window.busy_label.get_text() == "Downloading… 35 %"
+    assert tick() and window.busy_bar.get_fraction() == 0.6
+    assert tick() and window.busy_bar.get_fraction() == 0.65
+    assert tick() and window.busy_label.get_text() == "Checking the files and keeping the current release for going back…"
     assert tick() and window.busy_label.get_text() == "Checking the files and keeping the current release for going back…"

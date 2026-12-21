@@ -41,9 +41,9 @@ The app fills the available desktop space. Every page works with the pointer (st
   when that release needs a new image (only Debian's updates are offered then), Debian's updates as a
   count (**Show** lists name, old → new). **Download (size)**. A server that can't be reached is named
   ("Couldn't reach every update server (Debian security)"), never reported as "no updates".
-- **Downloading:** APT reports progress by bytes, including packages still downloading. If that
-  reading is unavailable, Update counts finished files in the cache. Then it shows "Checking the
-  files and keeping the current release for going back".
+- **Downloading:** Update shows APT's estimated percentage, which combines bytes transferred and
+  files completed. If the estimate is unavailable, Update shows the size of finished files in the
+  cache. Then it shows "Checking the files and keeping the current release for going back".
 - **Ready to install** shows the Handtop version when the plan includes one, the package count
   and whether going back will be possible. Choose **Restart and
   install** (the desktop comes back), **Install and power off**, **Cancel update**, **Advanced ›**. A

@@ -64,7 +64,18 @@ def shots(directory, repo):
         file = assets / f"handtop-notes-{name}.png"
         pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(src), 1280, 720, True)
         pixbuf.savev(str(file), "png", [], [])
-        meta = image_metadata(file.read_bytes(), file.name, pixbuf.get_width(), pixbuf.get_height())
+        # GdkPixbuf adds an sBIT chunk. Keep the same chunk types as the release encoder.
+        data = file.read_bytes()
+        chunks = [data[:8]]
+        offset = 8
+        while offset < len(data):
+            end = offset + 12 + int.from_bytes(data[offset:offset + 4], "big")
+            if data[offset + 4:offset + 8] in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+                chunks.append(data[offset:end])
+            offset = end
+        data = b"".join(chunks)
+        file.write_bytes(data)
+        meta = image_metadata(data, file.name, pixbuf.get_width(), pixbuf.get_height())
         if name == "cover":
             doc["cover"] = meta
         else:

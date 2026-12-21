@@ -12,6 +12,8 @@ BASE_URL = "https://github.com/Handtop/handtop/releases/download/v"
 DOCUMENT_BYTES = 64 * 1024
 IMAGE_BYTES = 1024 * 1024
 MAX_IMAGES_BYTES = 6 * IMAGE_BYTES
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_CHUNKS = {b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"}
 
 
 class InvalidNotes(ValueError):
@@ -74,6 +76,8 @@ class _Validator:
                 parts = urlsplit(url)
                 if not parts.hostname:
                     raise InvalidNotes("missing link host")
+                if parts.username is not None:
+                    raise InvalidNotes("link contains user information")
                 _ = parts.port  # Reject malformed ports.
                 normalized.update(link=url, host=parts.hostname)
             runs.append(normalized)
@@ -192,9 +196,69 @@ def _read_asset(release, name, limit, directory):
     return data
 
 
+def _check_png(data, image):
+    """Check chunks before even the dimension probe can pass them to libpng."""
+    start = offset = len(PNG_SIGNATURE)
+    while offset + 12 <= len(data):
+        length = int.from_bytes(data[offset:offset + 4], "big")
+        kind = data[offset + 4:offset + 8]
+        payload = offset + 8
+        end = payload + length + 4       # Include the chunk CRC.
+        if kind not in PNG_CHUNKS or end > len(data):
+            break
+        if offset == start:
+            if kind != b"IHDR" or length != 13:
+                break
+            width = int.from_bytes(data[payload:payload + 4], "big")
+            height = int.from_bytes(data[payload + 4:payload + 8], "big")
+            if (width, height) != (image["width"], image["height"]):
+                raise InvalidNotes("PNG dimensions differ")
+        elif kind == b"IHDR":
+            break
+        if kind == b"IEND":
+            if length == 0 and end == len(data):
+                return
+            break
+        offset = end
+    raise InvalidNotes("invalid PNG chunks")
+
+
+def _check_jpeg(data):
+    """Find the first real EOI, skipping segments and escaped bytes in scan data."""
+    offset, scanning = 2, False          # Start after SOI.
+    while offset < len(data):
+        if scanning:
+            offset = data.find(b"\xff", offset)
+            if offset < 0:
+                break
+        elif data[offset] != 0xff:
+            break
+
+        while offset < len(data) and data[offset] == 0xff:
+            offset += 1
+        if offset == len(data):
+            break
+        marker = data[offset]
+        offset += 1
+        if scanning and (marker == 0 or 0xd0 <= marker <= 0xd7):
+            continue                    # Byte stuffing or restart marker.
+        if marker == 0xd9:
+            if offset == len(data):
+                return
+            break
+        if marker == 0x01:               # Standalone TEM marker.
+            continue
+        if marker < 0xc0 or 0xd0 <= marker <= 0xd8 or offset + 2 > len(data):
+            break
+        length = int.from_bytes(data[offset:offset + 2], "big")
+        if length < 2 or offset + length > len(data):
+            break
+        offset += length
+        scanning = marker == 0xda       # SOS starts an entropy-coded scan.
+    raise InvalidNotes("invalid JPEG marker stream")
+
+
 def _decode_image(data, image):
-    if not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
-        raise InvalidNotes("expected PNG or JPEG bytes")
 
     import gi
     gi.require_version("GdkPixbuf", "2.0")
@@ -249,6 +313,12 @@ class Source:
                     data = _read_asset(self.release, name, image["bytes"], self.directory)
                     if len(data) != image["bytes"] or hashlib.sha256(data).hexdigest() != image["sha256"]:
                         raise InvalidNotes("image size or digest differs")
+                    if data.startswith(PNG_SIGNATURE):
+                        _check_png(data, image)
+                    elif data.startswith(b"\xff\xd8\xff"):
+                        _check_jpeg(data)
+                    else:
+                        raise InvalidNotes("expected PNG or JPEG bytes")
                 else:
                     data = self._images[name]
                     if data is None:

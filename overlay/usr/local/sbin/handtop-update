@@ -1543,16 +1543,28 @@ class DownloadProgress:
             now = time.monotonic()
             if now - self.last >= 0.5:
                 self.last = now
+                check_download_progress_directory()
+                # The shared atomic writer expects a regular staging file or no file.
+                unlink(DOWNLOAD_PROGRESS + ".new")
                 write_json(DOWNLOAD_PROGRESS, {"percent": percent, "time": now})
         except OSError:
             pass                           # Progress never decides the download outcome.
 
 
+def check_download_progress_directory():
+    info = os.lstat(os.path.dirname(DOWNLOAD_PROGRESS))
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise OSError("unsafe update progress directory")
+
+
 def download_archives(cmd):
     try:
         directory = os.path.dirname(DOWNLOAD_PROGRESS)
-        os.makedirs(directory, exist_ok=True)
-        os.chmod(directory, 0o755)
+        try:
+            os.mkdir(directory, 0o755)
+        except FileExistsError:
+            pass
+        check_download_progress_directory()
         unlink(DOWNLOAD_PROGRESS)
         fd = os.memfd_create("handtop-apt-download")
     except (AttributeError, OSError):
@@ -1562,6 +1574,7 @@ def download_archives(cmd):
     finally:
         for path in (DOWNLOAD_PROGRESS, DOWNLOAD_PROGRESS + ".new"):
             try:
+                check_download_progress_directory()
                 unlink(path)
             except OSError:
                 pass
