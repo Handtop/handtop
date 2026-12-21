@@ -120,6 +120,7 @@ Selection rule: light apps for 1 GB RAM; Qt apps preferred where equal, since mo
 | Browser | `chromium` + uBlock Origin Lite + enhanced-h264ify | Smoothest browser tested on this device (see below). Heavy browsing → use the PC via Moonlight |
 | File manager | `thunar`, `udisks2`, `gvfs`, `exfatprogs`, `dosfstools`, `eject` | Light, Wayland-capable, familiar. Other drives (TF2 card, USB sticks) mount with a tap — see [apps/files.md](apps/files.md) |
 | Terminal | `foot` | Lightest Wayland terminal; stable app_id `foot` for copy/paste detection |
+| C and C++ toolchain | `build-essential` | Compile programs in Terminal with GCC, G++ and Make. Includes C and C++ development libraries and Debian build tools. |
 | Text editor | `mousepad` (GUI), `micro` + `nano` (terminal) | Simple; micro supports mouse and Ctrl+C/V |
 | Python | `python3`, `python3-venv`, `pipx` | System pip is blocked by Debian; use venvs |
 | SSH | `openssh-client`, `openssh-server`, `tmux`, `mosh` | SSH server off by default; Apps → **Enable SSH** ([apps/enable-ssh.md](apps/enable-ssh.md)) sets your own password and turns it on. tmux/mosh survive dropped connections |

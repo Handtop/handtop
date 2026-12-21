@@ -37,6 +37,7 @@ lxpolkit
 blueman
 # Apps
 foot
+build-essential           # native C and C++ compiler, libraries and build tools
 thunar
 # Click-to-mount in Thunar's sidebar: other SD card (TF2), USB sticks. udisks2 mounts for the
 # logged-in user (polkit), gvfs shows the drives in Thunar; exfatprogs/dosfstools to check and

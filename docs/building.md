@@ -41,6 +41,13 @@ sudo bash build/10-image.sh         # build all images for the platform in work/
 Shared settings such as user name and timezone are in `build/config.sh`. The selected
 platform file in `build/platforms/` supplies the ROCKNIX version, toolchain, CMA size and boot layout.
 
+Step `04` installs `build-essential` from `desktop.list`, which also makes it a dependency of
+`handtop-desktop` on updated cards. The OSD, boot splash and VA-API build steps each install
+`libc6-dev` for their own builds, including when run against an older rootfs. They keep it installed
+because it provides the C headers and startup files needed for the on-device toolchain. Step `09b`
+checks that `build-essential` is installed and survives autoremove, then compiles and runs a C and a
+C++ program inside the finished arm64 rootfs.
+
 ## Selecting images
 
 | Setting | Default | Use |

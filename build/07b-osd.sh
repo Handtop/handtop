@@ -7,13 +7,13 @@ source "$(dirname "$0")/config.sh"
 source "$(dirname "$0")/lib/chroot.sh"
 trap chroot_umount EXIT
 
-DEV_PKGS="libc6-dev libwayland-dev wayland-protocols"   # libc6-dev: headers + crt files for linking
+TEMP_PKGS="libwayland-dev wayland-protocols"
 OUT="$WORK/src/osd"
 OUT_SEASONAL="$WORK/src/seasonal"    # next to $OUT: its Makefile uses ../osd/protocol
 
-# Temporary build dependencies inside the rootfs (removed again at the end).
+# Install the headers and crt files even when rebuilding against an older rootfs.
 chroot_mount
-in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends $DEV_PKGS"
+in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends libc6-dev $TEMP_PKGS"
 chroot_umount
 
 [ -e "$OUT" ] && safe_rm -r "$OUT"
@@ -30,7 +30,8 @@ install -Dm755 "$OUT/rg35xxh-osd" "$ROOTFS/usr/local/bin/rg35xxh-osd"
 install -Dm755 "$OUT_SEASONAL/handtop-seasonal" "$ROOTFS/usr/local/bin/handtop-seasonal"
 
 chroot_mount
-in_chroot "apt-get purge -y -qq $DEV_PKGS && apt-get autoremove -y -qq --purge && apt-get clean"
+# libc6-dev stays because the shipped build-essential depends on it.
+in_chroot "apt-get purge -y -qq $TEMP_PKGS && apt-get autoremove -y -qq --purge && apt-get clean"
 safe_rm -r "$ROOTFS"/var/lib/apt/lists/*
 mkdir -p "$ROOTFS/var/lib/apt/lists/partial"
 for b in rg35xxh-osd handtop-seasonal; do

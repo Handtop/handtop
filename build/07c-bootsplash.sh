@@ -6,11 +6,10 @@ source "$(dirname "$0")/config.sh"
 source "$(dirname "$0")/lib/chroot.sh"
 trap chroot_umount EXIT
 
-DEV_PKGS="libc6-dev"   # headers + crt files for linking
 OUT="$WORK/src/bootsplash"
 
 chroot_mount
-in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends $DEV_PKGS"
+in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends libc6-dev"
 chroot_umount
 
 [ -e "$OUT" ] && safe_rm -r "$OUT"
@@ -21,7 +20,8 @@ file "$OUT/rg35xxh-bootsplash" | grep -q 'ARM aarch64' || { echo "Build did not 
 install -Dm755 "$OUT/rg35xxh-bootsplash" "$ROOTFS/usr/local/bin/rg35xxh-bootsplash"
 
 chroot_mount
-in_chroot "apt-get purge -y -qq $DEV_PKGS && apt-get autoremove -y -qq --purge && apt-get clean"
+# libc6-dev is the only build dependency here and stays with build-essential.
+in_chroot "apt-get clean"
 safe_rm -r "$ROOTFS"/var/lib/apt/lists/*
 mkdir -p "$ROOTFS/var/lib/apt/lists/partial"
 in_chroot "ldd /usr/local/bin/rg35xxh-bootsplash | grep -q 'not found' && exit 1 || true"

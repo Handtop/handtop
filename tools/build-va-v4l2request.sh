@@ -45,7 +45,7 @@ VA_TAG="f54d8d2c36433b38ba9b8633ac10eec444ac9cf1"   # master: surface: simplify 
 VA_URL="https://github.com/sofus13/libva-v4l2_request.git"
 SRC="$WORK/src/libva-v4l2_request"
 OUT="$WORK/va-driver"
-DEV_PKGS="libc6-dev meson ninja-build pkg-config libva-dev libdrm-dev"   # libc6-dev: crt files for linking (as 07b / 07c)
+TEMP_PKGS="meson ninja-build pkg-config libva-dev libdrm-dev"
 
 # Fresh pinned checkout on the host side (network here, not in the chroot).
 [ -e "$SRC" ] && safe_rm -r "$SRC"
@@ -67,14 +67,15 @@ grep -q "pthread_mutex_lock(&surface->mutex)" "$SRC/src/surface.c" \
   || die "the surface mutex patch did not apply"
 
 chroot_mount
-in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends $DEV_PKGS"
+# Reused rootfs builds may need libc6-dev for the crt files.
+in_chroot "apt-get update -qq && apt-get install -y -qq --no-install-recommends libc6-dev $TEMP_PKGS"
 
 # Build inside the chroot (arm64 via binfmt). Source goes in without .git.
 in_chroot "mkdir -p /opt/va-build"
 tar -C "$SRC" --exclude=.git -cf - . | tar -C "$ROOTFS/opt/va-build" -xf -
 in_chroot "cd /opt/va-build && meson setup build >/dev/null && ninja -C build"
-# the build tools must not stay in the image (same rule as 04c)
-in_chroot "apt-get purge -y -qq $DEV_PKGS && apt-get autoremove -y -qq --purge && apt-get clean"
+# Purge the VA build tools and keep libc6-dev for build-essential.
+in_chroot "apt-get purge -y -qq $TEMP_PKGS && apt-get autoremove -y -qq --purge && apt-get clean"
 safe_rm -r "$ROOTFS"/var/lib/apt/lists/*          # the index is ~40 MB; 04c keeps it out too
 mkdir -p "$ROOTFS/var/lib/apt/lists/partial"
 

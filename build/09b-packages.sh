@@ -52,6 +52,11 @@ cp "$PKG_OUT"/handtop*.deb "$ROOTFS/tmp/handtop-pkg/"
 # the version installed earlier in this build is still on the mirror unless Debian published a point
 # release during the build (then the build stops: run it again).
 in_chroot "apt-get update -qq" || die "apt-get update failed (needed for Debian's copies of the diverted files)"
+# The test harnesses can repackage older finished roots created before 04 installed build-essential.
+if [ "${HANDTOP_REPACKAGE:-0}" = 1 ] &&
+   [ "$(in_chroot "dpkg-query -W -f='\${Status}' build-essential" 2>/dev/null)" != 'install ok installed' ]; then
+  in_chroot "apt-get install -y -qq --no-remove --no-install-recommends build-essential && apt-get clean"
+fi
 grep -v '^[[:space:]]*#' "$TOP/build/pkg/diversions.txt" | while read -r _pkg path owner; do
   [ -n "$path" ] || continue
   dl="$ROOTFS/tmp/handtop-pkg/debian-$owner"
@@ -98,4 +103,29 @@ done < "$TOP/build/pkg/modules.txt"
 # Nothing classed as Handtop's may stay unowned (FFmpeg's files belong to its packages from 04c).
 left=$(for c in handtop-core handtop-desktop handtop-video handtop-keyring handtop-profiles; do python3 "$TOP/build/pkg/audit-unowned.py" "$ROOTFS" --list "$c"; done)
 [ -z "$left" ] || die "files still not owned by a package: $left"
+
+# Test the installed compiler, headers, linker and libraries inside the finished arm64 rootfs.
+[ "$(in_chroot "dpkg-query -W -f='\${Status}' build-essential")" = 'install ok installed' ] ||
+  die "build-essential is missing or not marked for installation"
+autoremove=$(in_chroot "apt-get -s autoremove --purge") || die "cannot simulate apt autoremove"
+if grep -Eq '^(Remv|Purg) build-essential(:[^[:space:]]+)?([[:space:]]|$)' <<<"$autoremove"; then
+  die "apt autoremove would remove build-essential"
+fi
+(
+  smoke=$(mktemp -d "$ROOTFS/tmp/handtop-toolchain.XXXXXX")
+  trap 'safe_rm -r "$smoke"' EXIT
+  cat > "$smoke/hello.c" <<'C'
+#include <stdio.h>
+int main(void) { return puts("Hello from C") < 0; }
+C
+  cat > "$smoke/hello.cpp" <<'CPP'
+#include <iostream>
+int main() { std::cout << "Hello from C++\n"; }
+CPP
+  smoke_dir=${smoke#"$ROOTFS"}
+  in_chroot "cd '$smoke_dir' && timeout 120 gcc hello.c -o hello-c &&
+    timeout 10 ./hello-c | grep -Fx 'Hello from C'" || die "C toolchain check failed"
+  in_chroot "cd '$smoke_dir' && timeout 120 g++ hello.cpp -o hello-cpp &&
+    timeout 10 ./hello-cpp | grep -Fx 'Hello from C++'" || die "C++ toolchain check failed"
+)
 echo "Handtop packages $PKG_VERSION built in $PKG_OUT and installed."

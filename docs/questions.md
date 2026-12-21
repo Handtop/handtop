@@ -55,6 +55,12 @@ Not yet. Handtop is Debian, so `sudo apt install <package>` in the Terminal inst
 
 Credit: [StoneLeprecon](https://github.com/StoneLeprecon), [RG35XX SP test report (#66)](https://github.com/Handtop/handtop/issues/66) and [a Reddit comment](https://www.reddit.com/r/SBCGaming/comments/1yfrx3e/comment/19tuqok3uintv/) by Leprecon.
 
+### Can I compile programs on the handheld?
+
+Yes. Starting with Handtop v0.6.4, open **Terminal** and run `gcc hello.c -o hello` for C or
+`g++ hello.cpp -o hello` for C++, then run `./hello`. The `build-essential` package comes with
+new images and through **Apps → Update**.
+
 ### Pi-Apps
 It can be installed and works, but a tester had trouble with it and the default terminal (foot) before getting it to run.
 
