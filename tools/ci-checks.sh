@@ -161,6 +161,9 @@ python3 -m pytest -q -p no:cacheprovider src/datetime/tests || bad "pytest (src/
 step "Doom hub"
 python3 -m pytest -q -p no:cacheprovider src/doom/tests || bad "pytest (src/doom)"
 
+step "Moonlight preset"
+python3 -m pytest -q -p no:cacheprovider src/moonlight/tests || bad "pytest (src/moonlight)"
+
 # ---- device profiles: reader fixtures and repository evidence
 step "device profile tests and validation"
 python3 -m pytest -q -p no:cacheprovider src/profile/tests || bad "pytest (src/profile)"

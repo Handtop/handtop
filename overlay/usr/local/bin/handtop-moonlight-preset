@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Seed the stock Moonlight Qt settings when no preset setting is saved."""
+
+import fcntl
+import os
+import re
+import signal
+import socket
+import stat
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+PRESET_KEYS = {"width", "height", "fps", "bitrate", "videocfg", "videodec"}
+BOM = b"\xef\xbb\xbf"
+SECTION = re.compile(rb'\[([^][;"]+)\][ \t]*(?:;.*)?')
+ENTRY = re.compile(rb'((?:[^=;"\\\[\]]|\\[^=;"\\\[\]])+)=(?:[^"\\;]|\\.|"(?:[^"\\]|\\.)*")*(?:;.*)?')
+KEY_ESCAPE = re.compile(r"%U([0-9a-fA-F]{4})|%([0-9a-fA-F]{2})")
+
+
+def preset_location(data):
+    """Find where to insert the preset, or return None for existing settings."""
+    if b"\0" in data:
+        raise ValueError("malformed configuration")
+    offset = len(BOM) if data.startswith(BOM) else 0
+    general_offset = None
+    in_general = True  # QSettings also accepts top-level keys before any section.
+    has_preset = False
+    for raw_line in data[offset:].splitlines(keepends=True):
+        offset += len(raw_line)
+        line = raw_line.strip(b" \t\r\n")
+        if not line or line.startswith(b";"):
+            continue
+        if section := SECTION.fullmatch(line):
+            # [%General] is a separate, literally named group in QSettings.
+            in_general = section[1].strip().lower() == b"general"
+            if in_general and general_offset is None:
+                general_offset = offset
+        elif entry := ENTRY.fullmatch(line):
+            if in_general:
+                key = entry[1].strip().decode("utf-8").replace("\\", "/")
+                key = KEY_ESCAPE.sub(lambda match: chr(int(match[1] or match[2], 16)), key)
+                has_preset |= key.lower() in PRESET_KEYS
+        else:
+            raise ValueError("malformed or unsupported configuration")
+    if has_preset:
+        return None
+    if general_offset is not None:
+        return general_offset, False
+    return (len(BOM) if data.startswith(BOM) else 0), True
+
+
+def read_config(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return b"", 0o600
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("configuration is not a regular file")
+    return path.read_bytes(), stat.S_IMODE(info.st_mode)
+
+
+def panel_size():
+    script = Path(__file__).resolve()
+    library = "/usr/local/lib/handtop-profile"
+    if len(script.parents) > 4 and script.parents[3].name == "overlay":
+        library = str(script.parents[4] / "src/profile")
+    sys.path.insert(0, library)
+    try:
+        from handtop_profile import load
+    except ImportError as error:
+        raise ValueError("could not load Handtop profile library") from error
+    profile = load()
+    if profile is None:
+        raise ValueError("could not read profile display dimensions")
+    size = profile.get("display.width"), profile.get("display.height")
+    if any(type(dimension) is not int or not 0 < dimension <= 8192 for dimension in size):
+        raise ValueError("invalid profile display dimensions")
+    return size
+
+
+@contextmanager
+def settings_lock(path):
+    # Use QSettings' lock path and exclusive creation protocol. Its stale-lock
+    # checks use the PID/executable/host and also respect the native flock.
+    lock = path.with_name(path.name + ".lock")
+    deadline = time.monotonic() + 0.5
+    while True:
+        try:
+            handle = lock.open("xb")
+            break
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                raise ValueError("configuration is locked") from None
+            time.sleep(0.05)
+    with handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            executable = Path("/proc/self/exe").resolve().name
+            handle.write(f"{os.getpid()}\n{executable}\n{socket.gethostname()}\n".encode())
+            handle.flush()
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
+
+
+def write_config(path, data, mode, width, height, location):
+    offset, needs_header = location
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    values = newline.join((f"width={width}".encode(), f"height={height}".encode(), b"fps=60", b""))
+    if needs_header:
+        values = b"[General]" + newline + values
+    elif data[offset - 1:offset] not in (b"\n", b"\r"):
+        values = newline + values
+
+    if path.exists() and not os.access(path, os.W_OK):
+        raise ValueError("configuration is read-only")
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".Moonlight-", delete=False) as output:
+        try:
+            output.write(data[:offset] + values + data[offset:])
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+            os.replace(output.name, path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
+
+
+def seed(path):
+    data, _ = read_config(path)
+    if preset_location(data) is None:
+        return
+    width, height = panel_size()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with settings_lock(path):
+        data, mode = read_config(path)
+        location = preset_location(data)
+        if location is not None:
+            write_config(path, data, mode, width, height, location)
+
+
+def interrupted(_signum, _frame):
+    raise InterruptedError("preset interrupted")
+
+
+def main():
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        # Moonlight uses a different, local settings file in portable mode.
+        if Path("portable.dat").exists():
+            return 0
+        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        if not config.is_absolute():
+            config = Path.home() / ".config"
+        seed(config / "Moonlight Game Streaming Project" / "Moonlight.conf")
+    except (OSError, ValueError, RuntimeError) as error:
+        message = getattr(error, "strerror", None) or str(error) or "configuration could not be updated"
+        print(message.splitlines()[0])
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

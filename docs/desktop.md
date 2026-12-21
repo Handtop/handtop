@@ -110,6 +110,12 @@ Chosen over LXQt-on-labwc (heavier) and sfwbar (smaller community) for low RAM a
 | On-screen keyboard | Custom, D-pad navigable, English only (see [services/on-screen-keyboard.md](services/on-screen-keyboard.md)) |
 | CJK text | **Display only** (Noto CJK fonts). No input method |
 
+Moonlight starts at your handheld's screen resolution and 60 FPS when you have no saved stream preset.
+That's 640×480 on the RG35XX H, RG35XX SP and RG40XX V, and 720×720 on the RG CubeXX.
+Moonlight picks the bitrate for that resolution and frame rate and defaults to Auto for the video codec and decoder.
+For an external monitor, open Moonlight's **Settings** and choose a larger **Resolution**.
+Moonlight keeps your saved settings when you reopen it.
+
 ## App list
 
 Selection rule: light apps for 1 GB RAM; Qt apps preferred where equal, since moonlight-qt already loads Qt.

@@ -20,4 +20,11 @@ if [ -n "$ids" ]; then
   SDL_GAMECONTROLLER_IGNORE_DEVICES="${SDL_GAMECONTROLLER_IGNORE_DEVICES:+$SDL_GAMECONTROLLER_IGNORE_DEVICES,}$ids"
   export SDL_GAMECONTROLLER_IGNORE_DEVICES
 fi
+preset_error=$(timeout -k 1s 5s handtop-moonlight-preset 2>/dev/null) || {
+  message="Moonlight preset skipped: ${preset_error:-helper failed or timed out}"
+  log_dir="$HOME/.local/state/session"
+  if ! (mkdir -p "$log_dir" && printf '%s\n' "$message" >>"$log_dir/moonlight.log") 2>/dev/null; then
+    printf '%s\n' "$message" >&2
+  fi
+}
 exec moonlight-qt "$@"
