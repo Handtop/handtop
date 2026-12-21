@@ -159,7 +159,11 @@ class App:
                 res = work()
             except Exception as e:          # noqa: BLE001 - shown, never a crash
                 res = {"ok": False, "error": str(e)}
-            GLib.idle_add(self._done, done, res, W.pin_diagnostic_log(res))
+            try:
+                held = W.pin_diagnostic_log(res)
+            except Exception:               # noqa: BLE001 - the result must always reach done()
+                held = None
+            GLib.idle_add(self._done, done, res, held)
         threading.Thread(target=go, daemon=True).start()
 
     def _done(self, done, res, diagnostic_log):

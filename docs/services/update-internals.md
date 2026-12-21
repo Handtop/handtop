@@ -82,6 +82,9 @@ time in each filename determine the order. The current log, the log named in `la
 and any log held open by Update or recovery are kept even if they fall outside those counts.
 Pruning leaves other files alone and records filesystem or state errors in the current log
 when possible. It takes no waiting locks. A cut can leave extra logs for the next run to prune.
+Nothing is pruned when the log folder is a link or `last-result.json` is not a small regular
+file with a JSON object. Recovery runs early in boot, so it never waits for its own log's lock:
+after three quick tries it keeps logging and skips pruning for that run.
 
 Both `handtop-update` and `handtop-recovery` carry the pruning rule so a last-known-good
 copy can run on its own. Update holds a shared lock on the simulation

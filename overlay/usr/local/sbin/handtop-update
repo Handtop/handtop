@@ -208,24 +208,30 @@ def free_space(path):
 
 # Keep this in step with handtop-recovery, which has to run on its own.
 def prune_logs(kind, log):
-    """Keep the newest logs of this kind, plus any still in use."""
+    """Keep the newest logs of this kind, plus any still in use. Never raises."""
+    keep_count = LOG_KEEP.get(kind)
+    if keep_count is None:
+        return                           # only the known kinds are pruned
     try:
-        pattern = re.compile(kind + r"-[0-9]{8}-[0-9]{6}\.log")
+        if os.path.islink(LOGDIR):
+            return                       # not our directory layout: leave it alone
+        pattern = re.compile(re.escape(kind) + r"-[0-9]{8}-[0-9]{6}\.log")
         with os.scandir(LOGDIR) as entries:
             names = sorted(e.name for e in entries
                            if pattern.fullmatch(e.name) and e.is_file(follow_symlinks=False))
-        keep_count = LOG_KEEP.get(kind)
-        if keep_count is None:
-            return                       # only the known kinds are pruned
         expired = names[:-keep_count]
         if not expired:
             return
 
         try:
-            with open(RESULT, encoding="utf-8") as f:
-                result = json.load(f)
+            st = os.stat(RESULT)
         except FileNotFoundError:
             result = {}
+        else:
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 1 << 20:
+                raise ValueError("last-result.json is not a small regular file")
+            with open(RESULT, encoding="utf-8") as f:
+                result = json.load(f)
         if not isinstance(result, dict):
             raise ValueError("last-result.json is not an object")
         saved = result.get("log")
@@ -248,11 +254,11 @@ def prune_logs(kind, log):
                     os.close(fd)
             except (FileNotFoundError, BlockingIOError):
                 continue                 # already gone, or a reader or writer still holds it
-    except (OSError, ValueError) as e:
+    except Exception as e:               # noqa: BLE001 - pruning never fails the operation
         try:
             log("could not prune %s logs: %s" % (kind, e))
-        except (OSError, ValueError):
-            pass                         # even logging the error is best effort
+        except Exception:                # noqa: BLE001 - even logging the error is best effort
+            pass
 
 
 class Log:

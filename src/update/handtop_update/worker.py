@@ -39,6 +39,8 @@ def call(*args):
 
 def pin_diagnostic_log(response):
     """Hold the simulation log for as long as the app can show its path."""
+    if not isinstance(response, dict):
+        return None                      # e.g. reboot(): None, or why it was refused
     message = response.get("error")
     if not isinstance(message, str):
         return None

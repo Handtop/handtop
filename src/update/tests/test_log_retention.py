@@ -139,3 +139,66 @@ def test_recovery_does_not_prune_another_open_recovery_log(tmp_path, monkeypatch
             assert Path(old.path).exists()
     with open_log(tool, "recovery", "20270101-000101", monkeypatch).f:
         assert not Path(old.path).exists()
+
+
+def test_pin_ignores_results_that_are_not_worker_responses(monkeypatch):
+    monkeypatch.syspath_prepend(str(SRC))
+    from handtop_update import worker
+    # reboot() returns None on success and a string when systemd refuses.
+    assert worker.pin_diagnostic_log(None) is None
+    assert worker.pin_diagnostic_log("Access denied") is None
+
+
+@pytest.mark.parametrize("kind", ["child", "(bad", "update["])
+def test_unknown_kinds_are_not_pruned(tmp_path, monkeypatch, kind):
+    tool = load_script(SCRIPTS / "handtop-update")
+    tool.LOGDIR = str(tmp_path)
+    tool.RESULT = str(tmp_path / "last-result.json")
+    with open_log(tool, kind, "20270101-000100", monkeypatch).f:
+        assert Path(tool.LOGDIR, f"{kind}-20270101-000100.log").exists()
+
+
+def test_a_linked_log_directory_is_left_alone(logs, tmp_path, monkeypatch):
+    tool, kind, limit, directory = logs
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    paths = make_logs(target, kind, [f"20261231-0000{i:02d}" for i in range(limit + 3)])
+    directory.rmdir()
+    directory.symlink_to(target, target_is_directory=True)
+    current = Mock(path=str(directory / f"{kind}-20270101-000100.log"))
+    tool.prune_logs(kind, current)
+    assert set(target.iterdir()) == set(paths)
+
+
+@pytest.mark.parametrize("state", ["deep", "fifo"])
+def test_an_unusual_saved_result_skips_pruning(logs, monkeypatch, state):
+    tool, kind, limit, directory = logs
+    paths = make_logs(directory, kind, [f"20261231-0000{i:02d}" for i in range(limit + 2)])
+    if state == "deep":
+        Path(tool.RESULT).write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    else:
+        os.mkfifo(tool.RESULT)
+    current = Mock(path=str(directory / f"{kind}-20270101-000100.log"))
+    tool.prune_logs(kind, current)
+    current.assert_called_once()
+    assert "could not prune" in current.call_args.args[0]
+    assert set(directory.iterdir()) == set(paths)
+
+
+def test_recovery_never_waits_for_a_held_log(tmp_path, monkeypatch):
+    import fcntl
+    import time as real_time
+    tool = load_script(SCRIPTS / "handtop-recovery")
+    tool.LOGDIR = str(tmp_path)
+    tool.RESULT = str(tmp_path / "last-result.json")
+    path = tmp_path / "recovery-20270101-000100.log"
+    with open(path, "a") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        monkeypatch.setattr(tool, "time", SimpleNamespace(strftime=lambda _: "20270101-000100",
+                                                          sleep=lambda _: None))
+        start = real_time.monotonic()
+        log = tool.Log()
+        with log.f:
+            assert real_time.monotonic() - start < 2
+            log.f.flush()
+        assert "not pruned this time" in path.read_text()
