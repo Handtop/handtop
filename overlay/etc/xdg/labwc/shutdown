@@ -1,0 +1,7 @@
+# labwc session shutdown (system default; a user file in ~/.config/labwc overrides it)
+# shellcheck shell=sh
+# labwc runs this as it prepares to exit, while its clients still have the display.
+# Debian's thunar.service (Thunar's daemon, started over D-Bus when a folder is opened) exits
+# with status 1 once the display is gone, which left the unit failed after every log-out.
+# Stopping it here ends it cleanly; the next session starts it again when it's needed.
+timeout 5 systemctl --user stop thunar.service >/dev/null 2>&1
