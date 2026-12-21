@@ -25,9 +25,12 @@ Every release, whatever its type:
 
 ## Release notes and title
 
+Generate both release pages and the Update details from the CHANGELOG, release evidence and
+image sidecars. See [Release notes](release-notes.md) for the commands.
+
 - **Title:** `Handtop vX.Y.Z — <what's new in a few words>`, e.g. "Handtop v0.5.0 — Updates without reflashing".
 - **Notes, in this order** (`release/handtop-vX.Y.Z-release-notes.md` in the maintainer's folder):
-  1. the picture, if there is one, linked from `main` (`https://raw.githubusercontent.com/Handtop/handtop/main/media/...`);
+  1. the cover, if there is one, linked from the supported release's assets;
   2. one sentence on what the release is;
   3. **how to get it:**
      - from the previous release: Apps → Update;
@@ -115,6 +118,9 @@ packages, so testers update through the same archive.
 - [ ] An update from the previous release on a flashed card, then `handtop=previous` back to it and forward again. (A jump over several releases, from the bridge, is the root round's `jump-test.sh`.)
 - [ ] `joypad=previous` alone, then `joypad=current` alone: each restarts once and the expected driver is loaded.
 
+- [ ] Record the completed tests for the release notes. Generate both GitHub Markdown files and the
+  Update notes, then preview them. Check model status, checksums, test results, links and artwork.
+
 ## Stable suite
 - [ ] `repo.sh publish <same snapshot> trixie-stable`; only when the bridge is made (below), also `repo.sh publish <same snapshot> trixie-bridge`; the signer runs `sign.sh`; `export.sh official current <checkout>`; move, compare, commit and push as for testing; wait for Pages.
 - [ ] Run `client-test.sh official current …` with this release's verified manifest for Stable.
@@ -138,8 +144,11 @@ Cards on the original address move to `apt.handtop.org` with v0.6.3 ([apt-reposi
 ## Publish
 - [ ] Push the tag; GitHub release with the supported models' images, their `.sha256` and `packages.txt`; title and notes as above (with the migration command and the archive fingerprint: they lead to the bridge).
 - [ ] The "Test required" pre-release (above), if any model isn't supported yet: marked **pre-release**, notes and images as above; `ports/README.md` and each model's page name the new images.
+- [ ] After the supported GitHub release is public, upload its notes images followed by the JSON.
+  Read every notes asset back through its public URL and validate it. Record a notes failure and
+  rerun the notes command after fixing it. A notes failure never blocks APT or the disk images.
 - [ ] Check the published release: it is "Latest", not a draft or pre-release, and the assets' SHA-256 (GitHub shows them) match the build.
-- [ ] After the release is live, and only then: its features in the README's features list and its picture, if any, committed to `media/` and shown in the README (the notes link it from `main`).
+- [ ] After the release is live, and only then: its features in the README's features list and its picture, if any, committed to `media/` and shown in the README.
 - [ ] The next re-sign date: 7 days before the earliest deployed `Valid-Until` of both sites ([apt-repository.md](apt-repository.md#monthly-re-sign)).
 
 ## If a release has to be withdrawn

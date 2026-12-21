@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "release": "0.6.4",
+  "title": "Handtop v0.6.4",
+  "summary": "Update details can show formatted text and pictures.",
+  "sections": [
+    {
+      "heading": "Illustrated notes",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": [
+            "Try ",
+            {
+              "text": "bold",
+              "bold": true
+            },
+            ", ",
+            {
+              "text": "italic",
+              "italic": true
+            },
+            ", ",
+            {
+              "text": "both",
+              "bold": true,
+              "italic": true
+            },
+            " and ",
+            {
+              "text": "code<&*>",
+              "code": true
+            },
+            ". The literal text A & B < C * D survives unchanged."
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "On the offer page"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Read the ",
+            {
+              "text": "Update guide",
+              "link": "https://github.com/Handtop/handtop/blob/v0.6.4/docs/apps/update.md"
+            },
+            " or ",
+            {
+              "text": "the project",
+              "link": "https://handtop.org/"
+            },
+            "."
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            {
+              "text": [
+                "The opening paragraph stays visible."
+              ],
+              "items": [
+                {
+                  "text": [
+                    "A nested item with ",
+                    {
+                      "text": "style",
+                      "bold": true
+                    },
+                    "."
+                  ]
+                }
+              ]
+            },
+            {
+              "text": [
+                "The details are collapsed at first."
+              ]
+            }
+          ]
+        },
+        {
+          "type": "toggle",
+          "title": "More about A & B < C",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": [
+                "The code ",
+                {
+                  "text": "x * y",
+                  "code": true
+                },
+                " stays inline."
+              ]
+            },
+            {
+              "type": "heading",
+              "text": "Inside the details"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "text": [
+                    "First detail"
+                  ],
+                  "items": [
+                    {
+                      "text": [
+                        "Nested detail"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "text": [
+                    "Second detail"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "image",
+          "file": "handtop-notes-1.png",
+          "sha256": "c82e0ff9a82889fd97d92ae8a338c34a477b3a9d9cf29086b188fefc3c333fa0",
+          "bytes": 55221,
+          "width": 320,
+          "height": 240,
+          "alt": "Christmas Eve desktop"
+        }
+      ]
+    }
+  ],
+  "known_issues": [
+    {
+      "text": [
+        {
+          "text": "Offline",
+          "italic": true
+        },
+        ": the signed summary stays available."
+      ]
+    }
+  ]
+}
