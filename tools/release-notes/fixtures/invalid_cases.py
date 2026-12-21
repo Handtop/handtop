@@ -17,6 +17,7 @@ CASES = {
     "malformed": "malformed UTF-8 JSON",
     "wrong-schema": "schema",
     "oversized-document": "65536 bytes",
+    "too-many-section-images": "too many or repeated images",
     "too-many-images": "too many or repeated images",
     "oversized-image": "1048576 bytes",
     "wrong-bytes": "wrong byte count",
@@ -70,6 +71,12 @@ def materialize(folder, name):
             doc["cover"] = {**image, "file": "handtop-notes-cover.png"}
             blocks.extend({**image, "file": f"handtop-notes-{n}.png"} for n in range(2, 10))
             blocks[-1]["file"] = IMAGE
+        elif name == "too-many-section-images":
+            blocks.extend({**image, "file": f"handtop-notes-{n}.png"} for n in range(2, 9))
+            blocks.append({**image, "file": "handtop-notes-1.jpg"})
+            # The document is invalid independently of image content and the cover.
+            for entry in blocks[1:]:
+                (folder / entry["file"]).write_bytes(data)
         elif name == "oversized-image":
             data = b"\0" * 1048577
             image["bytes"] = 1048576

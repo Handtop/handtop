@@ -142,9 +142,11 @@ Cards on the original address move to `apt.handtop.org` with v0.6.3 ([apt-reposi
 - [ ] After both stable suites pass: `tools/transition-test.sh stable` (the oldest image through the original address to a verified check on the official one). `docs/migrate.md`'s command moves to `apt.handtop.org` now, not before.
 
 ## Publish
+- [ ] Read both final release pages and inspect the notes images before publishing. Check the prose,
+  links, captions and pixels for names, local paths, machine names and other private details.
 - [ ] Push the tag; GitHub release with the supported models' images, their `.sha256` and `packages.txt`; title and notes as above (with the migration command and the archive fingerprint: they lead to the bridge).
 - [ ] The "Test required" pre-release (above), if any model isn't supported yet: marked **pre-release**, notes and images as above; `ports/README.md` and each model's page name the new images.
-- [ ] After the supported GitHub release is public, upload its notes images followed by the JSON.
+- [ ] After the supported GitHub release is public, upload changed notes images, then the JSON if it changed.
   Read every notes asset back through its public URL and validate it. Record a notes failure and
   rerun the notes command after fixing it. A notes failure never blocks APT or the disk images.
 - [ ] Check the published release: it is "Latest", not a draft or pre-release, and the assets' SHA-256 (GitHub shows them) match the build.

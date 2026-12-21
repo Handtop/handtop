@@ -5,10 +5,8 @@ from io import BytesIO
 import json
 from pathlib import Path
 import random
-import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 import warnings
 
 from PIL import Image, PngImagePlugin
@@ -16,9 +14,9 @@ from PIL import Image, PngImagePlugin
 from changelog import app_sections, inline, parse_blocks, read_release
 from contract import DOCUMENT, Document, MAX_IMAGE, NotesError, asset_root, validate, validate_image
 from fixtures.invalid_cases import CASES, RELEASE, materialize
-from generate import TOP, check_public, encode_image, generate
+from generate import TOP, encode_image, generate
 from preview import preview
-from publish import publish
+from privacy import check_public, screen_outputs
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SUMMARIES = {
@@ -110,10 +108,42 @@ class ChangelogTest(unittest.TestCase):
                 inline(f"[link]({url})", RELEASE)
 
     def test_privacy_checks(self):
-        for value in (r"C:\Users\test\pic.png", "/home/example/pic.png", "https://host.local",
-                      "http://192.168.123.8/", "contact@example.test", "file://local/path"):
-            with self.subTest(value=value), self.assertRaises(NotesError):
+        private = (
+            r"C:\Users\test\pic.png", "/home/example/pic.png", "~/Desktop/notes",
+            "/root/notes", "/run/user/1000/notes", r"\\BUILD-07\share\notes",
+            "//BUILD-07/share/notes", "//lab-server/share/notes", r"LAB\alex",
+            "tester alex", "BUILD-07", "https://buildbox/report", "https://buildbox./report",
+            "https://host.local",
+            "http://192.168.123.8/", "https://10.4.3.2/", "https://[::1]/",
+            "https://[fd00::42]/file", "https://[fe80::a%25eth0]/", "Host: fd12:3456::8",
+            '"alex smith"@example.org', "alice@例子.测试", "**alice**@example.org",
+            "contact@example.test", "file://local/path",
+        )
+        for value in private:
+            with self.subTest(value=value), self.assertRaisesRegex(NotesError, "private path"):
                 check_public(value)
+        for value in ("https://github.com/Handtop/handtop/blob/v0.6.4/docs/README.md",
+                      "https://[2606:4700:4700::1111]/", "Version 10.2.1", "/run/handtop-migrate",
+                      "The first tester checked the screen."):
+            with self.subTest(value=value):
+                check_public(value)
+
+    def test_privacy_checks_serialized_and_rendered_fields(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            doc = folder / DOCUMENT
+            for raw in (
+                br'{"\u0061lice@example.org": null}',
+                br'{"future":{"x":"\u0061lice@example.org","x":"clean"}}',
+                b'{"future":{"text":[{"text":"alice","bold":true},"@example.org"]}}',
+                br'{"future":[[{"field":["\u002froot/notes"]}]]}',
+            ):
+                doc.write_bytes(raw)
+                with self.subTest(raw=raw), self.assertRaisesRegex(NotesError, "private path"):
+                    screen_outputs(folder, RELEASE)
+            doc.write_bytes(b'{"text":[{"text":"alice"}," @example.org"]}')
+            screen_outputs(folder, RELEASE)
+
 
 
 class ContractTest(unittest.TestCase):
@@ -183,6 +213,36 @@ class ContractTest(unittest.TestCase):
             validate_image(out, dict(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
                                      width=size[0], height=size[1]))
 
+    def test_jpeg_marker_stream(self):
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "handtop-notes-1.jpg"
+            for progressive in (False, True):
+                source = BytesIO()
+                Image.new("RGB", (12, 12), "black").save(source, "JPEG", progressive=progressive)
+                clean = source.getvalue()
+
+                def check(raw):
+                    out.write_bytes(raw)
+                    validate_image(out, dict(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                                             width=12, height=12))
+
+                check(clean)
+                comment = b"\xff\xfe\x00\x06note"
+                app1 = b"\xff\xe1\x00\x06note"
+                for raw, reason in (
+                    (clean[:-2] + comment + clean[-2:], "JPEG metadata"),
+                    (clean[:2] + app1 + clean[2:], "JPEG metadata"),
+                    (clean + b"extra" + clean[-2:], "after JPEG EOI"),
+                    (clean[:-2], "invalid JPEG marker stream|missing JPEG EOI"),
+                    (clean[:2] + b"\xff\xdb\xff\xff", "segment length"),
+                ):
+                    with self.subTest(reason=reason, progressive=progressive):
+                        with patch("contract.pillow", side_effect=AssertionError("Pillow called")):
+                            with self.assertRaisesRegex(NotesError, reason):
+                                check(raw)
+
     def test_preview_escapes_and_collapses(self):
         with TemporaryDirectory() as tmp:
             output = Path(tmp)
@@ -241,49 +301,15 @@ class GenerateTest(unittest.TestCase):
             with self.assertRaisesRegex(NotesError, "400 characters"):
                 generate(release, changelog, inputs[2], folder, None, output)
             self.assertEqual((output / DOCUMENT).read_bytes(), saved)
-
-
-class PublishTest(unittest.TestCase):
-    @patch("publish.public_download")
-    @patch("publish.subprocess.run")
-    def test_uploads_then_public_readback(self, gh, download):
-        folder = FIXTURES / "v0.6.0"
-        events = []
-
-        def upload(argv, **kwargs):
-            name = Path(argv[-1]).name
-            events.append(("upload", name))
-            self.assertEqual(argv[:-1], ["gh", "release", "upload", "v0.6.0",
-                                         "--repo", "Handtop/handtop", "--clobber"])
-            self.assertTrue(kwargs["check"])
-            self.assertEqual(Path(argv[-1]).read_bytes(), (folder / name).read_bytes())
-
-        def get(url, cap):
-            name = url.removeprefix(f"{asset_root('0.6.0')}/")
-            events.append(("read", name))
-            data = (folder / name).read_bytes()
-            self.assertEqual(cap, len(data))
-            return data
-
-        gh.side_effect, download.side_effect = upload, get
-        names = publish(folder, "0.6.0")
-        self.assertEqual(names, ["handtop-notes-cover.png", DOCUMENT])
-        self.assertEqual(events, [(step, name) for step in ("upload", "read") for name in names])
-
-    @patch("publish.public_download")
-    @patch("publish.subprocess.run")
-    def test_failed_art_never_uploads_document(self, gh, download):
-        gh.side_effect = subprocess.CalledProcessError(1, "gh")
-        with self.assertRaisesRegex(NotesError, "could not upload handtop-notes-cover.png"):
-            publish(FIXTURES / "v0.6.0", "0.6.0")
-        gh.assert_called_once()
-        download.assert_not_called()
-
-    @patch("publish.public_download")
-    @patch("publish.subprocess.run")
-    def test_readback_checks_valid_but_different_copy(self, gh, download):
-        folder = FIXTURES / "v0.6.2"
-        raw = (folder / DOCUMENT).read_bytes()
-        download.return_value = raw.replace(b"Bluetooth", b"BLUETOOTH")
-        with self.assertRaisesRegex(NotesError, "public copy"):
-            publish(folder, "0.6.2")
+            # The evidence only appears in the final pre-release Markdown.
+            config.write_text('test_required_tested = ["~/Desktop/notes"]\n', encoding="utf-8")
+            with self.assertRaisesRegex(NotesError, "private path"):
+                generate(*inputs, config, output)
+            self.assertEqual((output / DOCUMENT).read_bytes(), saved)
+            # Adjacent rich text runs expose a private address in the final JSON.
+            changelog.write_text(f"## v{RELEASE}\nPublic summary.\n\n"
+                                 "- **Feature.** Contact **alice**@example.org.\n",
+                                 encoding="utf-8")
+            with self.assertRaisesRegex(NotesError, "private path"):
+                generate(release, changelog, inputs[2], folder, None, output)
+            self.assertEqual((output / DOCUMENT).read_bytes(), saved)

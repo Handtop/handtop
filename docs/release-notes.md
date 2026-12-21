@@ -127,11 +127,18 @@ python tools/release-notes/release_notes.py publish --release 0.6.4 work/release
 if ($LASTEXITCODE -ne 0) { Write-Warning "Release notes upload or read-back failed. Fix the notes error and rerun." }
 ```
 
-The command validates a local snapshot, uploads the notes images with `gh release upload
---clobber`, then uploads `handtop-notes.json` last. It downloads each file from the public
-`releases/download/vX.Y.Z/` URLs, validates the downloaded set and compares it byte for byte
-with the local snapshot. A pass prints the release and the count of verified files. Run one
-publisher at a time for a given release.
+The command screens the staged JSON and the generated Markdown for private details. It checks
+that the exact tag is already publicly released on `github.com/Handtop/handtop`, then compares
+the existing notes assets using their SHA-256 digests or downloaded bytes. It uploads changed
+images first and a changed `handtop-notes.json` last.
+
+An unchanged rerun leaves all assets untouched. A changed rerun can briefly interrupt the notes
+while GitHub replaces files. Update keeps the signed summary or drops an unavailable image.
+Run one publisher at a time for a given release.
+
+The command reads back every notes asset from its public release URL and checks the bytes and
+the schema. It requests cache revalidation and reports a failure if the downloads cannot be
+verified within the deadline. A pass prints the release and the count of verified files.
 
 Notes assets belong to the supported release. A failure never blocks APT or publication of the
 disk image assets. Check a local or downloaded notes set with:

@@ -144,7 +144,8 @@ class Document:
         name = entry.get("file")
         match = IMAGE_NAME.fullmatch(name) if isinstance(name, str) else None
         require(match and (match[1] == "cover") == cover, "invalid notes image file name")
-        require(len(self.images) < 9 and name not in self.images,
+        section_images = sum(not file.startswith("handtop-notes-cover.") for file in self.images)
+        require((cover or section_images < 8) and name not in self.images,
                 "too many or repeated images (a cover and at most eight section images)")
         for key, cap in (("bytes", MAX_IMAGE), ("width", MAX_WIDTH), ("height", MAX_HEIGHT)):
             value = entry.get(key)
@@ -157,10 +158,49 @@ class Document:
         self.images[name] = entry
 
 
+def validate_jpeg_markers(raw, name):
+    # A scan's entropy data can contain stuffed FF bytes and restart markers.
+    # All other markers end the scan, including SOS when another scan follows.
+    offset = 2  # SOI was checked by the caller.
+    in_scan = False
+    while offset < len(raw):
+        if in_scan:
+            offset = raw.find(b"\xff", offset)
+        require(offset >= 0 and raw[offset] == 0xFF, f"{name}: invalid JPEG marker stream")
+        while offset < len(raw) and raw[offset] == 0xFF:
+            offset += 1
+        require(offset < len(raw), f"{name}: incomplete JPEG marker")
+        marker = raw[offset]
+        offset += 1
+        if in_scan and (marker == 0 or 0xD0 <= marker <= 0xD7):
+            continue
+        if marker == 0xD9:  # EOI
+            require(offset == len(raw), f"{name}: bytes after JPEG EOI")
+            return
+        require(marker != 0xFE and not 0xE1 <= marker <= 0xEF,
+                f"{name}: unexpected JPEG metadata")
+        require(marker not in (0, 0xD8) and not 0xD0 <= marker <= 0xD7,
+                f"{name}: invalid JPEG marker")
+        if marker == 0x01:  # TEM has no payload.
+            in_scan = False
+            continue
+        require(offset + 2 <= len(raw), f"{name}: incomplete JPEG segment")
+        length = int.from_bytes(raw[offset:offset + 2], "big")
+        require(2 <= length <= len(raw) - offset, f"{name}: invalid JPEG segment length")
+        if marker == 0xE0:
+            require(length == 16 and raw[offset + 2:offset + 7] == b"JFIF\0",
+                    f"{name}: unexpected JPEG APP0 segment")
+        in_scan = marker == 0xDA
+        offset += length
+    raise NotesError(f"{name}: missing JPEG EOI")
+
+
 def validate_image(path, entry):
     raw = read_limited(path, entry["bytes"])
     require(len(raw) == entry["bytes"], f"{path.name}: wrong byte count")
     require(hashlib.sha256(raw).hexdigest() == entry["sha256"].lower(), f"{path.name}: SHA-256 mismatch")
+    if raw.startswith(b"\xff\xd8"):
+        validate_jpeg_markers(raw, path.name)
     image = pillow()
     try:
         with image.open(BytesIO(raw), formats=("PNG", "JPEG")) as picture:
@@ -182,10 +222,6 @@ def validate_image(path, entry):
                     if kind == b"IEND":
                         break
                 require(kind == b"IEND" and offset == len(raw), f"{path.name}: invalid PNG ending")
-            else:
-                require(all(kind == "APP0" and payload.startswith(b"JFIF\0") and len(payload) == 14
-                            for kind, payload in picture.applist) and raw.endswith(b"\xff\xd9"),
-                        f"{path.name}: unexpected JPEG metadata or ending")
     except (OSError, SyntaxError, image.DecompressionBombError) as exc:
         raise NotesError(f"{path.name}: invalid PNG or JPEG content") from exc
 

@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 import hashlib
-from html import escape, unescape
+from html import escape
 from io import BytesIO
 import json
 import re
 from tempfile import TemporaryDirectory
 import tomllib
 from pathlib import Path
-from urllib.parse import unquote
 
 from changelog import app_sections, inline, markdown_lines, read_release
 from contract import (
@@ -17,34 +16,13 @@ from contract import (
     RELEASE, NotesError, asset_root, pillow, require, validate,
 )
 
+from privacy import check_public, markdown_names, screen_outputs
+
 TOP = Path(__file__).resolve().parents[2]
 DISCLAIMER = (
     "Handtop is an unofficial hobby project with no affiliation with Anbernic, ROCKNIX, "
     "LibreELEC, Debian, Microsoft or Nintendo. See the disclaimer in the README."
 )
-PRIVATE = re.compile(
-    r"(?:file://|\b[A-Z]:(?:\\|/(?!/))|\\\\[\w.]|(?<![\w./-])/(?:home|users|mnt|media|private|tmp)/[\w.])"
-    r"|(?:\b(?:localhost|[\w-]+\.(?:local|internal|lan))\b)"
-    r"|(?:\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.(?:\d{1,3}\.)?\d{1,3}\b)"
-    r"|(?:[\w.+-]+@[\w.-]+\.[a-z]{2,})",
-    re.I,
-)
-
-
-def check_public(text):
-    require(not PRIVATE.search(unquote(unescape(text))),
-            "public notes contain a local path, private address, machine name or email address")
-
-
-def public_strings(value):
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for field in value.values():
-            yield from public_strings(field)
-    elif isinstance(value, list):
-        for field in value:
-            yield from public_strings(field)
 
 
 @dataclass
@@ -366,20 +344,17 @@ def generate(release, changelog, ports, images, config, output):
         if known:
             document["known_issues"] = known
         raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n"
-        # Scan decoded text as well as the Markdown written below, including alt text.
-        check_public(" ".join(public_strings(document)))
         (stage / DOCUMENT).write_text(raw, encoding="utf-8", newline="\n")
         validate(stage, release)
-        primary = f"handtop-v{release}-release-notes.md"
-        prerelease = f"handtop-v{release}-test-required-notes.md"
+        primary, prerelease = markdown_names(release)
         markdown = {primary: supported_markdown(release, document, changes, screenshots, notes,
                                                 models, disks, packages)}
         if testing:
             markdown[prerelease] = test_markdown(release, notes, testing, disks)
         for name, content in markdown.items():
-            check_public(content)
             (stage / name).write_text(content, encoding="utf-8", newline="\n")
 
+        screen_outputs(stage, release)
         output.mkdir(exist_ok=True)
         new_names = {file.name for file in stage.iterdir()}
         for name in sorted(new_names - {DOCUMENT}) + [DOCUMENT]:

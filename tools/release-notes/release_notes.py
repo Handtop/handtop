@@ -1,6 +1,7 @@
 """Generate, validate, preview or publish Handtop release notes."""
 
 import argparse
+from http.client import HTTPException
 from pathlib import Path
 import sys
 
@@ -36,7 +37,7 @@ def main(argv=None):
         else:
             names = publish(args.folder, args.release)
             print(f"Verified v{args.release} notes through the public download URLs ({len(names)} files).")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, HTTPException) as exc:
         prefix = "Notes publication failed" if args.command == "publish" else f"Notes {args.command} failed"
         print(f"{prefix}: {exc}", file=sys.stderr)
         return 1
