@@ -2,7 +2,7 @@
 D-pad) and A; Escape (L1) goes back from a sub-page.
 
   Buttons          the handheld drawn with the status screen's pixel art (art.py) at 2x;
-                   the button under the pointer lights up as pressed when it can be changed;
+                   editable buttons breathe and the one under the pointer is drawn as pressed;
                    click it to pick what it does (a list; a key; a key combination; an app)
   Pointer & more   pointer speed, acceleration, scroll speed, natural scrolling, gamepad layout,
                    vibration (buzzes as you set it), Re-center sticks and the lid choice where present
@@ -26,6 +26,7 @@ from . import art  # noqa: E402
 from . import device  # noqa: E402
 from . import scrolltest  # noqa: E402
 from .advanced import AdvancedMixin  # noqa: E402
+from .buttons import ButtonHighlight, Handheld  # noqa: E402
 from . import store  # noqa: E402
 
 K = 2                                            # the drawing's scale (pixel art: whole steps only)
@@ -51,27 +52,6 @@ def _label(text="", markup=None, dim=False, **kw):
     lab.set_line_wrap(True)
     lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
     return lab
-
-
-# Our button names -> the status screen's names for the same controls (art.BIT / art.FACE).
-LIT_NAME = {"a": "xb", "b": "xa", "x": "xy", "y": "xx", "l1": "l1", "r1": "r1", "l3": "l3", "r3": "r3",
-            "select": "select", "start": "start"}
-
-
-class Handheld(art.Painter):
-    """The drawing, with the button under the pointer drawn as pressed (the status screen's own
-    "pressed" look in the theme's colours): that is how the app shows what can be clicked."""
-    def __init__(self, pal, show_sticks):
-        self.pal = pal
-        self.show_sticks = show_sticks
-        self.hover = None
-
-    def report(self):
-        trig = [255 if self.hover == "l2" else 0, 255 if self.hover == "r2" else 0]
-        return 0, 8, [128, 128, 128, 128], trig
-
-    def pressed(self, name):
-        return self.hover is not None and LIT_NAME.get(self.hover) == name
 
 
 class App(AdvancedMixin):
@@ -139,9 +119,11 @@ class App(AdvancedMixin):
                                   "in front of that line to use this app again.")
         self.tabs.set_sensitive(not off)
         self.shield.set_above_child(off)
+        self.hh.set_editable(not off, self.locked)
+        self._set_hover(self.hh.hover)
         self._fill_profiles()
         self._fill_settings()
-        self.area.queue_draw()
+        self.highlight.sync()
         self._show_mapping()
         self.advanced_refresh()
 
@@ -396,6 +378,7 @@ class App(AdvancedMixin):
         self.area.connect("leave-notify-event", self._hover)
         self.area.connect("draw", self._draw)
         self.area.connect("button-press-event", self._click)
+        self.highlight = ButtonHighlight(self.area, self.win, self.hh)
         box.pack_start(self.area, False, False, 0)
         row = Gtk.Box(spacing=8)
         row.get_style_context().add_class("rg-mapping")
@@ -416,6 +399,7 @@ class App(AdvancedMixin):
         ox = max(0, (width - (CW + extra) * K) // 2)
         self.origin = ox
         canvas = cairo.ImageSurface(cairo.FORMAT_ARGB32, art.PW + extra, art.PH)
+        self.hh.highlight = self.highlight.frame()
         self.hh.draw_handheld(cairo.Context(canvas))
         cr.save()
         cr.translate(ox, 0)
@@ -462,16 +446,17 @@ class App(AdvancedMixin):
         y = ev.y / K + CY0
         return next((n for n, (x0, y0, x1, y1) in self.areas.items() if x0 <= x <= x1 and y0 <= y <= y1), None)
 
-    def _hover(self, w, ev):
+    def _hover(self, _w, ev):
         name = None if ev.type == Gdk.EventType.LEAVE_NOTIFY else self._at_pointer(ev)
-        # only what can be changed lights up (a key set by the boot file can't, nor anything in rescue mode)
-        lit = name if name and not self.is_locked("desktop", name) and self.cfg.app_settings else None
-        if lit != self.hh.hover:
-            self.hh.hover = lit
-            w.get_window().set_cursor(Gdk.Cursor.new_from_name(w.get_display(), "pointer") if lit else None)
-            self.area.queue_draw()
+        self._set_hover(name)
         self._show_mapping(name)
         return False
+
+    def _set_hover(self, name):
+        if self.hh.set_hover(name) and (window := self.area.get_window()) is not None:
+            cursor = Gdk.Cursor.new_from_name(self.area.get_display(), "pointer") if self.hh.hover else None
+            window.set_cursor(cursor)
+            self.area.queue_draw()
 
     def _click(self, _w, ev):
         name = self._at_pointer(ev)

@@ -3,8 +3,8 @@ the Controls app so both show exactly the same drawing in every theme.
 
 Drawn on a half-resolution canvas (PW x PH, whole pixels, no antialiasing) and shown scaled 2x.
 Painter.draw_handheld() needs report() -> (buttons, hat, sticks, triggers) and pressed(name) from
-the class that uses it (the status screen reads them from the controller service; the Controls app
-shows nothing pressed). The colours come from the current theme's status.* entries (theme.env);
+the class that uses it (the status screen reads them from the controller service). The colours
+come from the current theme's status.* entries (theme.env);
 DARK is Handtop dark's set, used until a theme has been rendered.
 Moved out of rg35xxh-controller-screen unchanged (2026-11-17); a pixel comparison of every theme in
 an idle and a busy state was identical before and after.
@@ -100,6 +100,10 @@ class Painter:
     def expanded_x(self, x):
         """Move the right-hand controls outward as the body and its screen get wider."""
         return x + self.extra_width if x > PW // 2 else x
+
+    def idle_button_fill(self, name, color):
+        """Fill for an unpressed button. Controls can tint editable buttons."""
+        return color
 
     # pixel-art helpers (canvas coordinates, whole pixels, no antialiasing)
     @staticmethod
@@ -203,8 +207,9 @@ class Painter:
         # with radius L1_R, so it is L1_UP thick on top and tapers to 0 down the side. Each cap
         # runs under the L2/R2 tab (drawn next, in front), so its top outline meets the tab's
         # slanted side and the two read as one continuous line.
-        for lit, x0, x1 in ((self.pressed("l1"), BX - 1, L2_X[0] + 3),
-                            (self.pressed("r1"), right_tab[1] - 3, BX + width + 1)):
+        for name, x0, x1 in (("l1", BX - 1, L2_X[0] + 3),
+                             ("r1", right_tab[1] - 3, BX + width + 1)):
+            lit = self.pressed(name)
             cr.save()
             cr.rectangle(x0, BY - L1_UP - 1, x1 - x0, BR + L1_UP + 1)
             cr.clip()
@@ -212,7 +217,7 @@ class Painter:
             tab = L2_X if x0 < BX + BW // 2 else right_tab
             self.clip_outside(cr, lambda c: self.tab_path(c, *tab))  # ... and not under the tab
             self.rrect_path(cr, BX, BY - L1_UP, width, BH + L1_UP, L1_R)
-            src(cr, (P["LIT"] if lit else P["PART"]))
+            src(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]))
             cr.fill_preserve()
             edge = P["LIT_EDGE"] if lit else P["PART_EDGE"]
             src(cr, edge)
@@ -220,12 +225,13 @@ class Painter:
             cr.stroke()
             cr.restore()
         # L2 / R2: slanted tabs above the top edge (the body drawn next covers their base)
-        for (x0, x1), lit in ((L2_X, trig[0] > 0), (right_tab, trig[1] > 0)):
+        for name, (x0, x1), value in (("l2", L2_X, trig[0]), ("r2", right_tab, trig[1])):
+            lit = value > 0
             cr.save()
             self.clip_outside(cr, self.body_path)
             cr.new_path()
             self.tab_path(cr, x0, x1)
-            src(cr, (P["LIT"] if lit else P["PART"]))
+            src(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]))
             cr.fill_preserve()
             src(cr, (P["LIT_EDGE"] if lit else P["PART_EDGE"]))
             cr.set_line_width(1)
@@ -270,7 +276,8 @@ class Painter:
         for label, (dx, dy) in {"X": (0, -1), "A": (1, 0), "B": (0, 1), "Y": (-1, 0)}.items():
             x, y = fx + dx * g, fy + dy * g
             lit = self.pressed(FACE[label])
-            self.circle(cr, x, y, 7, P["FACE"][label] if lit else P["PART"], P["LIT_EDGE"] if lit else P["PART_EDGE"],
+            fill = P["FACE"][label] if lit else self.idle_button_fill(label.lower(), P["PART"])
+            self.circle(cr, x, y, 7, fill, P["LIT_EDGE"] if lit else P["PART_EDGE"],
                         odd=True)                       # 15 px, centred on pixel (x, y)
             self.face[label] = (x, y, lit)
         # sticks (lower left / lower right): recessed ring + cap that moves
@@ -281,13 +288,13 @@ class Painter:
             ox, oy = round((ax - 128) / 128 * 6), round((ay - 128) / 128 * 6)
             lit = self.pressed(btn)
             moved = abs(ax - 128) > 12 or abs(ay - 128) > 12
-            self.circle(cr, x + ox, y + oy, 12, P["LIT"] if lit else P["PART"],
+            self.circle(cr, x + ox, y + oy, 12, P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]),
                         P["LIT_EDGE"] if (lit or moved) else P["PART_EDGE"])
-            self.circle(cr, x + ox, y + oy, 8, P["LIT"] if lit else P["CAP"])
+            self.circle(cr, x + ox, y + oy, 8, P["LIT"] if lit else self.idle_button_fill(btn, P["CAP"]))
         # Select / Start: small round buttons above the D-pad and the face buttons
         for name, (x, y) in (("select", SELECT), ("start", START)):
             lit = self.pressed(name)
-            self.circle(cr, self.expanded_x(x), y, 4, P["LIT"] if lit else P["PART"],
+            self.circle(cr, self.expanded_x(x), y, 4, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]),
                         P["LIT_EDGE"] if lit else P["PART_EDGE"])
 
     def hit_areas(self):
