@@ -88,19 +88,20 @@ packages, so testers update through the same archive.
   Verify that both checkouts have the same commit and local release tag. Hold publication if a required
   check failed, was skipped or has no result, or if a required review is open. Check for leftover
   mounts and loop devices after the tests.
-- [ ] Virtual test on the release rootfs, as root on the build host ([virtual-test.md](virtual-test.md)): `sudo tools/virtual-test.sh --model all --all-themes` passes (every model, every theme); this is all the testing a "Test required" model gets before release.
+- [ ] **The candidate checks run on GitHub** ([Handtop/handtop-ci](https://github.com/Handtop/handtop-ci)): the release run publishes the candidate's packages, root and kernel as an experimental pre-release there, and one workflow run on ARM64 runners does the Virtual test, the Update test, both stock migrations and Jump below. The release needs every case of that one run passed, verified and collected in time. A missing, late or failed case holds the release. Only when the hosted delivery itself fails (staging, upload or collection, not a test) does the build server run the same suites as the fallback.
+- [ ] Virtual test on the release rootfs ([virtual-test.md](virtual-test.md)): every model in every theme passes (`tools/virtual-test.sh --model all --all-themes`); this is all the testing a "Test required" model gets before release. Review each flagged screenshot and record its reason.
 - [ ] The build's own gates passed (every step stops on a failed check; read the end of the log). `09b` checked each diverted file's Debian copy (`<path>.debian`).
-- [ ] Run `tools/update-device-archive.sh` for device testing and `tools/update-test.sh` (including
-  `divert-test.sh`) on scratch copies of the finished build. Run `tools/apt/repo-test.sh` as an
-  unprivileged user.
+- [ ] `tools/update-test.sh` (including `divert-test.sh`) passes on a scratch copy of the finished
+  build, in the candidate checks. On the build server, run `tools/update-device-archive.sh` for
+  device testing and `tools/apt/repo-test.sh` as an unprivileged user.
 - [ ] For migration and Jump, make a separate flat APT archive from the original release packages.
   Verify every package against `packages.txt` and record the manifest's SHA-256 for the published
   archive checks. Set `HANDTOP_TEST_ARCHIVE` to this directory and `HANDTOP_ARCHIVE_TREE` to a
   verified copy of the published archive for both tests.
-- [ ] Run `tools/migrate-test.sh` on stock v0.4.0 and v0.4.1 images. Check the move to the
-  published bridge and the subsequent update to this release.
-- [ ] From v0.6.4 on, run `tools/jump-test.sh` on the verified v0.6.3 RG35XX H DDR4 image.
-  Check the direct update, rollback and second update. Keep this image and its checksum even
+- [ ] `tools/migrate-test.sh` passes on stock v0.4.0 and v0.4.1 images, in the candidate checks:
+  the move to the published bridge and the subsequent update to this release.
+- [ ] From v0.6.4 on, `tools/jump-test.sh` passes on the verified v0.6.3 RG35XX H DDR4 image, in the
+  candidate checks: the direct update, rollback and second update. Keep this image and its checksum even
   when the previous release used for image comparisons changes.
 
 ## Testing suite
