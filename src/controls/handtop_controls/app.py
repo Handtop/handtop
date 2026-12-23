@@ -26,12 +26,10 @@ from . import art  # noqa: E402
 from . import device  # noqa: E402
 from . import scrolltest  # noqa: E402
 from .advanced import AdvancedMixin  # noqa: E402
-from .buttons import ButtonHighlight, Handheld  # noqa: E402
+from .buttons import ButtonDrawing, ButtonHighlight, Handheld  # noqa: E402
 from . import store  # noqa: E402
 
-K = 2                                            # the drawing's scale (pixel art: whole steps only)
-CX0, CY0 = art.BX - 4, art.BY - 13               # the part of the half-resolution canvas shown
-CW, CH = art.BW + 8, art.BH + 15
+K = art.SCALE
 ACCEL = [(1.0, "Off"), (2.0, "Normal"), (3.0, "Precise")]
 CSS = b"""
 .rg-banner { border: 1px solid alpha(@theme_fg_color, 0.6); border-radius: 4px; padding: 6px 8px; }
@@ -61,8 +59,9 @@ class App(AdvancedMixin):
         prov.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        self.sticks, self.lid = device.capabilities()
-        self.hh = Handheld(art.status_palette() or art.DARK, self.sticks)
+        model_id, self.sticks, self.stick_clicks, self.lid = device.capabilities()
+        self.hh = Handheld(art.status_palette() or art.DARK, self.sticks, self.stick_clicks, model_id)
+        self.button_drawing = ButtonDrawing(self.hh)
         self.sel = "a"
         self.app_names = dict(A.apps())
         self.busy = False                  # a trial dialog is open
@@ -371,14 +370,17 @@ class App(AdvancedMixin):
     def _buttons_tab(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=4)
         self.area = Gtk.DrawingArea()
-        self.area.set_size_request(CW * K, CH * K)
+        _, _, width, height = self.hh.controls_bounds()
+        self.area.set_size_request(width * K, height * K)
         self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK
                              | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.area.connect("motion-notify-event", self._hover)
         self.area.connect("leave-notify-event", self._hover)
         self.area.connect("draw", self._draw)
         self.area.connect("button-press-event", self._click)
-        self.highlight = ButtonHighlight(self.area, self.win, self.hh)
+        self.highlight = ButtonHighlight(self.area, self.win, self.hh, self._queue_highlight,
+                                         self.button_drawing.invalidate)
+        self.area.connect("style-updated", self._buttons_style_updated)
         box.pack_start(self.area, False, False, 0)
         row = Gtk.Box(spacing=8)
         row.get_style_context().add_class("rg-mapping")
@@ -393,58 +395,27 @@ class App(AdvancedMixin):
         box.pack_start(row, False, False, 0)
         return box
 
-    def _draw(self, w, cr):
-        width = w.get_allocated_width()
-        extra = self.hh.extra_width = art.extra_width(width)
-        ox = max(0, (width - (CW + extra) * K) // 2)
-        self.origin = ox
-        canvas = cairo.ImageSurface(cairo.FORMAT_ARGB32, art.PW + extra, art.PH)
-        self.hh.highlight = self.highlight.frame()
-        self.hh.draw_handheld(cairo.Context(canvas))
-        cr.save()
-        cr.translate(ox, 0)
-        cr.scale(K, K)
-        cr.set_source_surface(canvas, -CX0, -CY0)
-        cr.get_source().set_filter(cairo.FILTER_NEAREST)
-        cr.paint()
-        cr.restore()
-        self.areas = self.hh.hit_areas()
-        P = self.hh.pal
+    def _buttons_style_updated(self, _):
+        self.hh.pal = art.status_palette() or art.DARK
+        self.highlight.sync()
+
+    def _queue_highlight(self):
+        self.button_drawing.queue_animation(self.area.queue_draw_area)
+
+    def _draw(self, w, cr: cairo.Context):
         fg = w.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-
-        def at(x, y):
-            return ox + (x - CX0 + 0.5) * K, (y - CY0 + 0.5) * K
-
-        def text(s, x, y, size, color, bold=True):
-            cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
-            cr.set_font_size(size)
-            e = cr.text_extents(s)
-            cr.move_to(round(x - e.x_bearing - e.width / 2), round(y - e.y_bearing - e.height / 2))
-            if isinstance(color, Gdk.RGBA):
-                cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
-            else:
-                art.src(cr, color)
-            cr.show_text(s)
-        for label, (x, y, _lit) in self.hh.face.items():           # letters on the face buttons
-            lit = self.hh.hover == label.lower()
-            text(label, *at(x, y), 15, P["LABEL_LIT"] if lit else (P["LABEL"] or art.LABEL_COL[label]))
-        tags = {"l2": ((art.L2_X[0] + art.L2_X[1]) / 2, art.BY - art.L2_UP - 5),
-                "r2": ((art.R2_X[0] + art.R2_X[1]) / 2, art.BY - art.L2_UP - 5),
-                "l1": (art.BX + 4, art.BY - art.L1_UP - 5), "r1": (art.BX + art.BW - 4, art.BY - art.L1_UP - 5),
-                "select": (art.SELECT[0], art.SELECT[1] + 8), "start": (art.START[0], art.START[1] + 8)}
-        for name, (x, y) in tags.items():                             # names of the small buttons
-            text(name.upper() if len(name) == 2 else name.capitalize(),
-                 *at(self.hh.expanded_x(x), y), 9, fg, bold=False)
+        amount = self.highlight.frame()
+        self.button_drawing.paint(cr, w.get_allocated_width(), w.get_allocated_height(), w.get_scale_factor(),
+                                  (fg.red, fg.green, fg.blue, fg.alpha), amount,
+                                  animating=self.highlight.timeout is not None)
         return False
 
     def _at_pointer(self, ev):
         """The button under the pointer, or None."""
-        if not hasattr(self, "areas"):
-            return None
-        x = (ev.x - self.origin) / K + CX0
-        y = ev.y / K + CY0
-        return next((n for n, (x0, y0, x1, y1) in self.areas.items() if x0 <= x <= x1 and y0 <= y <= y1), None)
+        ox, oy = self.button_drawing.origin
+        x, y = (ev.x - ox) / K, (ev.y - oy) / K
+        return next((n for n, (x0, y0, x1, y1) in self.button_drawing.areas.items()
+                     if x0 <= x <= x1 and y0 <= y <= y1), None)
 
     def _hover(self, _w, ev):
         name = None if ev.type == Gdk.EventType.LEAVE_NOTIFY else self._at_pointer(ev)
@@ -456,6 +427,7 @@ class App(AdvancedMixin):
         if self.hh.set_hover(name) and (window := self.area.get_window()) is not None:
             cursor = Gdk.Cursor.new_from_name(self.area.get_display(), "pointer") if self.hh.hover else None
             window.set_cursor(cursor)
+            self.button_drawing.invalidate()
             self.area.queue_draw()
 
     def _click(self, _w, ev):

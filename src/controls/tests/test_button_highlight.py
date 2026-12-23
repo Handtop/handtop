@@ -32,11 +32,9 @@ def test_only_editable_drawn_buttons_breathe(sticks):
 
 
 @pytest.mark.parametrize(("name", "x", "y"), [
-    ("a", art.FACE_C[0] + 14, art.FACE_C[1]), ("b", art.FACE_C[0], art.FACE_C[1] + 14),
-    ("x", art.FACE_C[0], art.FACE_C[1] - 14), ("y", art.FACE_C[0] - 14, art.FACE_C[1]),
-    ("l3", *art.LSTICK), ("r3", *art.RSTICK), ("start", *art.START), ("select", *art.SELECT),
-    ("l1", art.BX + 20, art.BY - 2), ("r1", art.BX + art.BW - 20, art.BY - 2),
-    ("l2", art.L2_X[0] + 10, art.BY - 3), ("r2", art.R2_X[0] + 10, art.BY - 3),
+    ("a", 274, 109), ("b", 260, 123), ("x", 260, 95), ("y", 246, 109),
+    ("l3", 61, 156), ("r3", 260, 156), ("start", 246, 80), ("select", 73, 80),
+    ("l1", 50, 58), ("r1", 270, 58), ("l2", 64, 57), ("r2", 253, 57),
 ])
 def test_breathing_and_hover_change_the_actual_button_pixels(name, x, y):
     cairo = pytest.importorskip("cairo")
@@ -100,9 +98,12 @@ def make_highlight(monkeypatch, tmp_path):
         window.get_window.return_value.get_state.return_value = 0
         handheld = buttons.Handheld(art.DARK, 2)
         handheld.set_editable(True, set())
-        highlight = buttons.ButtonHighlight(area, window, handheld)
+        redraw_buttons = Mock()
+        invalidate = Mock()
+        highlight = buttons.ButtonHighlight(area, window, handheld, redraw_buttons, invalidate)
         return SimpleNamespace(animation=highlight, area=area, window=window, settings=settings,
-                               glib=glib, monitor=monitor, flag=flag, gio=gio)
+                               glib=glib, monitor=monitor, flag=flag, gio=gio,
+                               redraw_buttons=redraw_buttons, invalidate=invalidate)
 
     monkeypatch.delenv("HANDTOP_TEST_OUT", raising=False)
     return build
@@ -116,6 +117,7 @@ def test_one_timer_per_paint_until_the_page_unmaps(make_highlight):
     on_map = dict(args for args, _ in s.area.connect_after.call_args_list)["map"]
     on_map(s.area)
     s.area.queue_draw.assert_called_once()
+    s.invalidate.assert_called_once()
     s.animation.frame()
     s.animation.frame()
     s.glib.timeout_add.assert_called_once()
@@ -123,7 +125,8 @@ def test_one_timer_per_paint_until_the_page_unmaps(make_highlight):
     assert delay == buttons.FRAME_MS
     s.area.queue_draw.reset_mock()
     assert tick() is False
-    s.area.queue_draw.assert_called_once()
+    s.area.queue_draw.assert_not_called()
+    s.redraw_buttons.assert_called_once()
     s.glib.timeout_add.assert_called_once()    # no new timer until the compositor allows a paint
     s.animation.frame()
     s.area.get_mapped.return_value = False

@@ -27,6 +27,7 @@ Evidence for the Handtop profile of this model, collected from public sources in
 
 - **One analog stick, bottom left.** Retro Handhelds' review: the RG40XX V "adds a thumbstick in the bottom left corner" ([review](https://retrohandhelds.gg/anbernic-rg40xxv-review/), 2024-09-15). Notebookcheck: Anbernic "has dropped one joystick from its vertical release" compared with the RG40XX H ([article](https://www.notebookcheck.net/Anbernic-RG40XX-V-gaming-handheld-revealed-with-AYANEO-Pocket-DMG-looks-and-unusual-control-layout.873832.0.html), 2024-08-09). Anbernic's page lists "RGB joystick lighting" ([product page](https://anbernic.com/products/rg-40xxv)). The round grille at the bottom right of product photos is not a stick.
 - The device tree inverts only the left axes (`absx`, `absy`), where the RG40XX H inverts all four: the left pair is the one ROCKNIX set up for a stick. The profile says `sticks = 1`, and Handtop reads only `ABS_X` / `ABS_Y` on a one-stick model.
+- Pressing the left stick gives L3. The H700 gamepad declares both stick-click codes across the platform ([shared button codes](h700.md#the-same-on-every-model)).
 
 ## Notes
 
@@ -38,6 +39,5 @@ Evidence for the Handtop profile of this model, collected from public sources in
 
 - The PE6 table comes from matching the stock init sequences with ROCKNIX's panel files; a unit with the second panel should confirm the low reading.
 - That the stick is wired to the left axes (`ABS_X` / `ABS_Y`): from the device tree's inversion only; a tester should see it move in Controls.
-- Whether the stick clicks (L3): none of the sources says.
 - USB keyboards and hubs: only the OTG (charging) port is enabled, so they need it in host mode; untested in Handtop (see [h700.md](h700.md#usb)).
 - RAM type per batch: not confirmed.

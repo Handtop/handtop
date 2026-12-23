@@ -23,17 +23,19 @@ def breathing_amount(seconds):
 
 
 class Handheld(art.Painter):
-    def __init__(self, pal, show_sticks):
+    def __init__(self, pal, show_sticks, stick_clicks=True, model_id="rg35xx-h"):
         self.pal = pal
         self.show_sticks = show_sticks
+        self.stick_clicks = stick_clicks
+        self.layout = art.layout_for(model_id)
         self.editable = set()
         self.hover = None
         self.highlight = STILL_HIGHLIGHT
 
     def set_editable(self, enabled, locked):
+        targets = self.hit_areas() if enabled else {}
         self.editable = {name for name, _ in actions.BUTTONS
-                         if enabled and actions.available(name, self.show_sticks)
-                         and f"desktop.{name}" not in locked}
+                         if name in targets and f"desktop.{name}" not in locked}
 
     def set_hover(self, name):
         hover = name if name in self.editable else None
@@ -63,13 +65,128 @@ class Handheld(art.Painter):
                      for base, glow in zip(color[:3], lit[:3])) + (alpha,)
 
 
+class ButtonDrawing:
+    """Keep the exact renderer for normal paints and cache the two breathing endpoints."""
+
+    def __init__(self, handheld):
+        self.hh = handheld
+        self.origin = (0, 0)
+        self.areas = {}
+        self.damage = ()
+        self.damage_path = None
+        self.state = None
+        self.endpoints = None
+        self.animation_queued = False
+
+    def invalidate(self):
+        self.endpoints = None
+        self.animation_queued = False
+
+    def queue_animation(self, queue_draw_area):
+        self.animation_queued = bool(self.damage)
+        for rect in self.damage:
+            queue_draw_area(*rect)
+
+    def paint(self, cr, width, height, scale, foreground, amount, animating):
+        state = (width, height, scale, foreground, self.hh.pal, self.hh.editable, self.hh.hover)
+        queued = self.animation_queued
+        self.animation_queued = False
+        if (queued and animating and self.endpoints is not None and state == self.state
+                and MIN_HIGHLIGHT <= amount <= MAX_HIGHLIGHT):
+            self._blend(cr, amount)
+            return
+
+        self.endpoints = None
+        self.state = state
+        k = art.SCALE
+        self.hh.extra_width = art.extra_width(width) if self.hh.layout.spread else 0
+        x, y, crop_width, _ = self.hh.controls_bounds()
+        self.origin = ox, oy = max(0, (width - crop_width * k) // 2) - x * k, -y * k
+        self.areas = self.hh.hit_areas()
+        self.damage = tuple((ox + x0 * k, oy + y0 * k, (x1 - x0) * k, (y1 - y0) * k)
+                            for name, (x0, y0, x1, y1) in self.hh.damage_areas().items()
+                            if name in self.hh.editable and name != self.hh.hover)
+        self._paint(cr, foreground, amount)
+        if animating and self.damage:
+            self.endpoints = self._render_endpoints(cr, width, height, scale, foreground, amount)
+
+    def _render_endpoints(self, cr, width, height, scale, foreground, amount):
+        import cairo
+
+        font_options = cr.get_font_options()
+        frames = []
+        for level in (MIN_HIGHLIGHT, MAX_HIGHLIGHT):
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
+            surface.set_device_scale(scale, scale)
+            frame = cairo.Context(surface)
+            frame.set_font_options(font_options)
+            self._paint(frame, foreground, level)
+            frames.append(surface)
+        frame.new_path()
+        for rect in self.damage:
+            frame.rectangle(*rect)
+        self.damage_path = frame.copy_path()
+        self.hh.highlight = amount
+        return tuple(frames)
+
+    def _blend(self, cr, amount):
+        import cairo
+
+        low, high = self.endpoints
+        alpha = (amount - MIN_HIGHLIGHT) / (MAX_HIGHLIGHT - MIN_HIGHLIGHT)
+        # Blend premultiplied pixels in a group. Masked SOURCE interpolates both colour and
+        # alpha, so the theme background shows through the art as it does in a full paint.
+        cr.save()
+        cr.push_group()
+        cr.set_source_surface(low, 0, 0)
+        cr.paint()
+        # A coalesced GTK paint can cover more than the requested damage. Leave those
+        # pixels at the exact low image rather than rounding unchanged colours in the blend.
+        cr.new_path()
+        cr.append_path(self.damage_path)
+        cr.clip()
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_surface(high, 0, 0)
+        cr.paint_with_alpha(alpha)
+        cr.pop_group_to_source()
+        cr.paint()
+        cr.restore()
+
+    def _paint(self, cr, foreground, amount):
+        import cairo
+
+        ox, oy = self.origin
+        k = art.SCALE
+        self.hh.highlight = amount
+        art.paint_pixels(cr, self.hh, ox, oy)
+        P = self.hh.pal
+
+        def text(s, x, y, size, color, bold=True):
+            x, y = ox + (x + 0.5) * k, oy + (y + 0.5) * k
+            cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL,
+                                cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(size)
+            e = cr.text_extents(s)
+            cr.move_to(round(x - e.x_bearing - e.width / 2), round(y - e.y_bearing - e.height / 2))
+            art.src(cr, color)
+            cr.show_text(s)
+
+        for label, (x, y) in self.hh.face_centres():
+            lit = self.hh.hover == label.lower()
+            text(label, x, y, 15, P["LABEL_LIT"] if lit else (P["LABEL"] or art.LABEL_COL[label]))
+        for label, x, y in self.hh.button_tags():
+            text(label, x, y, 9, foreground, bold=False)
+
+
 class ButtonHighlight:
     """Schedule one redraw from each GTK paint, so hidden Wayland surfaces stop waking the app."""
 
-    def __init__(self, area, window, handheld):
+    def __init__(self, area, window, handheld, redraw_buttons, invalidate):
         from gi.repository import Gdk, Gio, GLib
 
         self.area, self.window, self.handheld = area, window, handheld
+        self.redraw_buttons = redraw_buttons
+        self.invalidate = invalidate
         self.glib = GLib
         self.hidden_states = Gdk.WindowState.ICONIFIED | Gdk.WindowState.WITHDRAWN
         self.settings = area.get_settings()
@@ -103,6 +220,7 @@ class ButtonHighlight:
                 and self.settings.get_property(ANIMATIONS))
 
     def sync(self, *_):
+        self.invalidate()
         if not self._active():
             self._cancel()
         if self.area.get_mapped():
@@ -110,6 +228,7 @@ class ButtonHighlight:
 
     def frame(self):
         if not self._active():
+            self._cancel()
             return STILL_HIGHLIGHT
         if self.timeout is None:
             self.timeout = self.glib.timeout_add(FRAME_MS, self._queue_next)
@@ -118,7 +237,7 @@ class ButtonHighlight:
     def _queue_next(self):
         self.timeout = None
         if self._active():
-            self.area.queue_draw()
+            self.redraw_buttons()
         return False
 
     def _cancel(self, *_):

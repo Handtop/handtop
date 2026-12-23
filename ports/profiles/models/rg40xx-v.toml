@@ -28,7 +28,7 @@ low = "v2"
 
 [input]
 sticks = 1
-l3_r3 = false
+l3_r3 = true
 lid = false
 volume_keys = true
 
@@ -62,6 +62,7 @@ ram = "evidence/h700.md#ram-type"
 "boot.check.high" = "evidence/stock-firmware.md#result"
 "boot.check.low" = "evidence/stock-firmware.md#result"
 "input.sticks" = "evidence/rg40xx-v.md#physical-controls"
+"input.l3_r3" = "evidence/rg40xx-v.md#physical-controls"
 "input.lid" = "evidence/h700.md#what-differs"
 "input.volume_keys" = "evidence/rg40xx-v.md#from-the-device-tree"
 "outputs.hdmi" = "evidence/rg40xx-v.md#from-the-device-tree"
@@ -74,5 +75,4 @@ ram = "evidence/h700.md#ram-type"
 "usb.ports[0].role" = "evidence/h700.md#usb"
 
 [unconfirmed]
-"input.l3_r3" = "Whether the one stick clicks (L3) is not stated by the sources; shared H700 button codes include L3/R3 on every model (evidence/rg40xx-v.md#not-confirmed)."
 "usb.ports[0].host_mode" = "Handtop OTG host mode and 5 V VBUS are untested on this model (evidence/h700.md#usb)."

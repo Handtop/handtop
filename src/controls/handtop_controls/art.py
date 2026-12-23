@@ -1,39 +1,114 @@
-"""The RG35XX H drawn as pixel art: the External Controller status screen's handheld, shared with
-the Controls app so both show exactly the same drawing in every theme.
+"""Pixel art shared by Controls and the External Controller status screen.
 
 Drawn on a half-resolution canvas (PW x PH, whole pixels, no antialiasing) and shown scaled 2x.
-Painter.draw_handheld() needs report() -> (buttons, hat, sticks, triggers) and pressed(name) from
-the class that uses it (the status screen reads them from the controller service). The colours
-come from the current theme's status.* entries (theme.env);
-DARK is Handtop dark's set, used until a theme has been rendered.
-Moved out of rg35xxh-controller-screen unchanged (2026-11-17); a pixel comparison of every theme in
-an idle and a busy state was identical before and after.
+Painter.draw_handheld() needs report() -> (buttons, hat, sticks, triggers) and pressed(name).
+The colours come from the current theme's status.* entries (theme.env), with DARK as the fallback.
 """
-W, H = 640, 480
-PW, PH = W // 2, H // 2          # pixel-art canvas (scaled 2x)
+from dataclasses import dataclass
+from math import ceil, floor
+
+PW, PH = 320, 240
+SCALE = 2
+
+
+@dataclass(frozen=True)
+class Layout:
+    body: tuple
+    screen: tuple
+    dpad: tuple
+    face: tuple
+    sticks: tuple
+    select: tuple
+    start: tuple
+    led: tuple
+    triggers: tuple
+    shoulder_heights: tuple = (4, 6)
+    lid: tuple | None = None
+    round_dpad: bool = False
+    spread: bool = False
+
+
+LAYOUTS = {
+    # Anbernic's RG35XX H product photo: ~2.07:1 body, large rounded corners,
+    # 4:3 screen taking ~54% of the width. Keep the original canvas coordinates.
+    "rg35xx-h": Layout(
+        body=(30, 60, 260, 126, 18), screen=(90, 69, 140, 105),
+        dpad=(61, 109, 20, 6), face=(260, 109, 14, 7),
+        sticks=((61, 156, 19), (260, 156, 19)),
+        select=(73, 80), start=(246, 80), led=(270, 83),
+        triggers=((54, 77), (243, 266)), spread=True,
+    ),
+    # ports/evidence/rg35xx-sp.md and https://anbernic.com/products/rg35xxsp
+    # Open clamshell, with the 4:3 display in the lid and the shoulder tabs by the hinge.
+    "rg35xx-sp": Layout(
+        body=(102, 127, 116, 62, 10), lid=(102, 52, 116, 76, 9),
+        screen=(120, 56, 80, 60), dpad=(126, 151, 13, 4), face=(194, 151, 9, 5),
+        sticks=(), select=(151, 172), start=(169, 172), led=(208, 177),
+        triggers=((117, 132), (188, 203)), shoulder_heights=(3, 5),
+    ),
+    # ports/evidence/rg40xx-v.md and https://anbernic.com/products/rg-40xxv
+    # A tall single shell, slim bezel, one stick at the lower left.
+    "rg40xx-v": Layout(
+        body=(115, 50, 90, 137, 10), screen=(120, 56, 80, 60),
+        dpad=(135, 136, 13, 4), face=(185, 136, 9, 5),
+        sticks=((134, 166, 11),), select=(151, 154), start=(169, 154), led=(160, 52),
+        triggers=((131, 145), (175, 189)), shoulder_heights=(3, 5),
+    ),
+    # ports/evidence/rgcubexx.md and https://anbernic.com/products/rg-cubexx
+    # Square display between the round D-pad and the grips, with both sticks below.
+    "rgcubexx": Layout(
+        body=(27, 43, 266, 154, 28), screen=(89, 49, 142, 142),
+        dpad=(58, 96, 18, 6), face=(262, 96, 13, 7),
+        sticks=((59, 145, 16), (261, 145, 16)),
+        select=(56, 172), start=(264, 172), led=(280, 69),
+        triggers=((58, 79), (241, 262)), round_dpad=True,
+    ),
+}
+
+
+def layout_for(model_id):
+    return LAYOUTS.get(model_id, LAYOUTS["rg35xx-h"])
 
 
 def extra_width(width):
-    """Grow the body on wider allocations, in whole pixels of the half-resolution canvas."""
-    return max(0, width // 2 - PW)
+    """Grow the H body on wider allocations, in whole pixels of the half-resolution canvas."""
+    return max(0, width // SCALE - PW)
 
 
-# Geometry on the half-resolution canvas, measured from Anbernic's product photo of the RG35XX H
-# (body ~2.07:1 with large rounded corners; positions as fractions of the body).
-BX, BY, BW, BH, BR = 30, 60, 260, 126, 18                     # body
-def at(fx, fy):
-    return round(BX + fx * BW), round(BY + fy * BH)
-SCR = (90, 69, 140, 105)                                      # screen: centred, 4:3, ~54 % of the width
-DPAD, LSTICK = at(0.118, 0.385), at(0.118, 0.76)
-FACE_C, RSTICK = at(0.885, 0.385), at(0.885, 0.76)
-SELECT, START, LED = at(0.164, 0.156), at(0.83, 0.156), at(0.924, 0.18)
-# Shoulder buttons sit side by side on the top face. Seen from the front (as drawn here): L2 just
-# inward of the corner pokes up above the top edge as a low tab with slanted sides; L1 continues
-# from it over the rounded corner as a cap that peaks on top and thins to nothing down the side.
-# Mirrored on the right. (x0, x1) on the canvas.
-L2_X, R2_X = (at(0.094, 0)[0], at(0.179, 0)[0]), (at(0.821, 0)[0], at(0.906, 0)[0])
-L2_UP, L1_UP = 6, 4                                           # height above the top edge
-L1_R = 18                                                     # L1/R1 cap outer corner radius
+def paint_pixels(cr, painter, ox, oy):
+    """Paint the art through GTK's dirty clip, preserving the original 2x pixel grid."""
+    import cairo
+
+    left, top, right, bottom = cr.clip_extents()
+    x0, y0 = max(0, floor((left - ox) / SCALE)), max(0, floor((top - oy) / SCALE))
+    x1 = min(PW + painter.extra_width, ceil((right - ox) / SCALE))
+    y1 = min(PH, ceil((bottom - oy) / SCALE))
+    if x1 <= x0 or y1 <= y0:
+        return
+    canvas = cairo.ImageSurface(cairo.FORMAT_ARGB32, x1 - x0, y1 - y0)
+    pixels = cairo.Context(canvas)
+    pixels.translate(-x0, -y0)
+    # The clip can have several disjoint rectangles, or a shape Cairo cannot express as
+    # rectangles. Round outward on the half-resolution grid, then use GTK's exact clip to paint.
+    try:
+        dirty = cr.copy_clip_rectangle_list()
+    except cairo.Error:
+        pass
+    else:
+        for x, y, w, h in dirty:
+            l, t = floor((x - ox) / SCALE), floor((y - oy) / SCALE)
+            r, b = ceil((x + w - ox) / SCALE), ceil((y + h - oy) / SCALE)
+            pixels.rectangle(l, t, r - l, b - t)
+        pixels.clip()
+    painter.draw_handheld(pixels)
+    cr.save()
+    cr.translate(ox, oy)
+    cr.scale(SCALE, SCALE)
+    cr.set_source_surface(canvas, x0, y0)
+    cr.get_source().set_filter(cairo.FILTER_NEAREST)
+    cr.paint()
+    cr.restore()
+
 
 BG = (0.071, 0.082, 0.110)
 BODY, BODY_EDGE, BODY_SHADE = (0.17, 0.18, 0.21), (0.30, 0.32, 0.37), (0.12, 0.13, 0.15)
@@ -67,7 +142,8 @@ def status_palette():
     """The current theme's handheld colours (status.* in its theme.env, rendered by rg35xxh-theme)
     as a DARK-like dict, or None if no theme has been rendered (or it lacks them)."""
     import sys
-    sys.path.insert(0, "/usr/local/lib/rg35xxh-theme")
+    if "/usr/local/lib/rg35xxh-theme" not in sys.path:
+        sys.path.insert(0, "/usr/local/lib/rg35xxh-theme")
     try:
         from handtop_theme import current
     except ImportError:
@@ -88,18 +164,55 @@ class Painter:
     """Mixin: pixel-art helpers and the handheld. self.pal is the palette (DARK or status_palette())."""
 
     extra_width = 0
-    show_sticks = 2     # how many sticks to draw: 0, 1 (the left one) or 2
+    layout = LAYOUTS["rg35xx-h"]
+    show_sticks = 2
+    stick_clicks = True
+
+    def controls_bounds(self):
+        """Canvas crop for Controls, with room for its shoulder and small-button labels."""
+        x, y, w, h, _ = self.layout.body
+        top = min(y - 13, self.layout.lid[1]) if self.layout.lid else y - 13
+        return x - 4, top, w + 8 + self.extra_width, y + h + 2 - top
+
+    def small_buttons(self):
+        return (("select", self.layout.select), ("start", self.layout.start))
+
+    def shoulders(self):
+        """Corner caps and slanted inner tabs, from left to right."""
+        x, _, w, _, _ = self.layout.body
+        left, right = self.layout.triggers
+        right = tuple(self.expanded_x(pos) for pos in right)
+        return (("l1", (x - 1, left[0] + 3), left),
+                ("r1", (right[1] - 3, x + w + self.extra_width + 1), right))
+
+    def face_centres(self):
+        fx, fy, gap, _ = self.layout.face
+        fx = self.expanded_x(fx)
+        return (("X", (fx, fy - gap)), ("A", (fx + gap, fy)),
+                ("B", (fx, fy + gap)), ("Y", (fx - gap, fy)))
+
+    def button_tags(self):
+        """Shoulder and small-button labels for the Controls crop."""
+        x, y, w, _, _ = self.layout.body
+        cap_up, tab_up = self.layout.shoulder_heights
+        left, right = self.layout.triggers
+        return (("L2", sum(left) / 2, y - tab_up - 5),
+                ("R2", self.expanded_x(sum(right) / 2), y - tab_up - 5),
+                ("L1", x + 4, y - cap_up - 5),
+                ("R1", self.expanded_x(x + w - 4), y - cap_up - 5),
+                *((name.capitalize(), self.expanded_x(bx), by + 8)
+                  for name, (bx, by) in self.small_buttons()))
 
     def _sticks(self):
         """The sticks drawn: (centre, name of its click), left first. show_sticks may be a count or,
         from older callers, True / False (two sticks / none)."""
         n = self.show_sticks
         n = 2 if n is True else 0 if n is False else int(n)
-        return ((LSTICK, "l3"), (RSTICK, "r3"))[:n]
+        return tuple(zip(self.layout.sticks[:n], ("l3", "r3")))
 
     def expanded_x(self, x):
         """Move the right-hand controls outward as the body and its screen get wider."""
-        return x + self.extra_width if x > PW // 2 else x
+        return x + self.extra_width if self.layout.spread and x > PW // 2 else x
 
     def idle_button_fill(self, name, color):
         """Fill for an unpressed button. Controls can tint editable buttons."""
@@ -129,16 +242,18 @@ class Painter:
         cr.set_fill_rule(cairo.FILL_RULE_WINDING)
 
     def body_path(self, cr):
-        self.rrect_path(cr, BX, BY, BW + self.extra_width, BH, BR)
+        x, y, w, h, r = self.layout.body
+        self.rrect_path(cr, x, y, w + self.extra_width, h, r)
 
-    @staticmethod
-    def tab_path(cr, x0, x1):
-        cr.move_to(x0, BY + 2)
-        cr.line_to(x0 + 2, BY - L2_UP + 1)
-        cr.line_to(x0 + 3, BY - L2_UP)
-        cr.line_to(x1 - 3, BY - L2_UP)
-        cr.line_to(x1 - 2, BY - L2_UP + 1)
-        cr.line_to(x1, BY + 2)
+    def tab_path(self, cr, x0, x1):
+        y = self.layout.body[1]
+        up = self.layout.shoulder_heights[1]
+        cr.move_to(x0, y + 2)
+        cr.line_to(x0 + 2, y - up + 1)
+        cr.line_to(x0 + 3, y - up)
+        cr.line_to(x1 - 3, y - up)
+        cr.line_to(x1 - 2, y - up + 1)
+        cr.line_to(x1, y + 2)
         cr.close_path()
 
     @staticmethod
@@ -201,22 +316,26 @@ class Painter:
         P = self.pal
         _, hat, sticks, trig = self.report()
         hat_dir = HAT_DIRS.get(hat, "")
-        width = BW + self.extra_width
-        right_tab = tuple(self.expanded_x(x) for x in R2_X)
+        layout = self.layout
+        bx, by, bw, bh, br = layout.body
+        cap_up, _ = layout.shoulder_heights
+        width = bw + self.extra_width
+        shoulders = self.shoulders()
+        if layout.lid:
+            self.rrect(cr, *layout.lid, P["BODY"], P["BODY_EDGE"])
+            self.rrect(cr, bx + 32, by - 7, bw - 64, 9, 3, P["BODY_SHADE"], P["BODY_EDGE"])
         # L1 / R1: corner caps. Outer shape = the body's rounded rect raised by L1_UP at the top
         # with radius L1_R, so it is L1_UP thick on top and tapers to 0 down the side. Each cap
         # runs under the L2/R2 tab (drawn next, in front), so its top outline meets the tab's
         # slanted side and the two read as one continuous line.
-        for name, x0, x1 in (("l1", BX - 1, L2_X[0] + 3),
-                             ("r1", right_tab[1] - 3, BX + width + 1)):
+        for name, (x0, x1), tab in shoulders:
             lit = self.pressed(name)
             cr.save()
-            cr.rectangle(x0, BY - L1_UP - 1, x1 - x0, BR + L1_UP + 1)
+            cr.rectangle(x0, by - cap_up - 1, x1 - x0, br + cap_up + 1)
             cr.clip()
             self.clip_outside(cr, self.body_path)                   # only the part above the body
-            tab = L2_X if x0 < BX + BW // 2 else right_tab
             self.clip_outside(cr, lambda c: self.tab_path(c, *tab))  # ... and not under the tab
-            self.rrect_path(cr, BX, BY - L1_UP, width, BH + L1_UP, L1_R)
+            self.rrect_path(cr, bx, by - cap_up, width, bh + cap_up, br)
             src(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]))
             cr.fill_preserve()
             edge = P["LIT_EDGE"] if lit else P["PART_EDGE"]
@@ -225,7 +344,8 @@ class Painter:
             cr.stroke()
             cr.restore()
         # L2 / R2: slanted tabs above the top edge (the body drawn next covers their base)
-        for name, (x0, x1), value in (("l2", L2_X, trig[0]), ("r2", right_tab, trig[1])):
+        for (name, _, (x0, x1)), value in zip(shoulders, trig):
+            name = name[0] + "2"
             lit = value > 0
             cr.save()
             self.clip_outside(cr, self.body_path)
@@ -238,21 +358,23 @@ class Painter:
             cr.stroke()
             cr.restore()
         # body
-        self.rrect(cr, BX, BY, width, BH, BR, P["BODY"], P["BODY_EDGE"])
+        self.rrect(cr, bx, by, width, bh, br, P["BODY"], P["BODY_EDGE"])
         # screen with its black bezel
-        sx, sy, sw, sh = SCR
+        sx, sy, sw, sh = layout.screen
         sw += self.extra_width
         self.rect(cr, sx - 3, sy - 3, sw + 6, sh + 6, P["BEZEL"], P["BEZEL_EDGE"])
         self.rect(cr, sx, sy, sw, sh, P["SCREEN"])
         # power LED
-        self.rect(cr, self.expanded_x(LED[0]), LED[1], 2, 2, P["LED"])
+        x, y = layout.led
+        self.rect(cr, self.expanded_x(x), y, 2, 2, P["LED"])
         # D-pad (upper left): one plus shape, 2*A+1 px long and T px thick (both odd, so the
         # centre pixel is DPAD itself). Edge = the 1 px ring between the plus and the plus inset
         # by 1 px (even-odd), fill = the inset plus: no seam where the bars cross, and nothing is
         # painted twice (matters for the translucent light-theme style).
-        cx, cy = DPAD
-        A, T = 20, 13
-        h = T // 2
+        cx, cy, A, h = layout.dpad
+        T = 2 * h + 1
+        if layout.round_dpad:
+            self.circle(cr, cx, cy, A + 2, P["BODY_SHADE"], P["PART_EDGE"], odd=True)
         cr.new_path()
         self.cross_path(cr, cx, cy, A, h)
         self.cross_path(cr, cx, cy, A - 1, h - 1)
@@ -269,46 +391,74 @@ class Painter:
             if d in hat_dir:
                 self.rect(cr, x, y, w, hh, P["LIT"])
         # face buttons (upper right): X top, A right, B bottom, Y left, as printed on the handheld
-        fx, fy = FACE_C
-        fx = self.expanded_x(fx)
-        g = 14
+        radius = layout.face[3]
         self.face = {}
-        for label, (dx, dy) in {"X": (0, -1), "A": (1, 0), "B": (0, 1), "Y": (-1, 0)}.items():
-            x, y = fx + dx * g, fy + dy * g
+        for label, (x, y) in self.face_centres():
             lit = self.pressed(FACE[label])
             fill = P["FACE"][label] if lit else self.idle_button_fill(label.lower(), P["PART"])
-            self.circle(cr, x, y, 7, fill, P["LIT_EDGE"] if lit else P["PART_EDGE"],
-                        odd=True)                       # 15 px, centred on pixel (x, y)
+            self.circle(cr, x, y, radius, fill, P["LIT_EDGE"] if lit else P["PART_EDGE"], odd=True)
             self.face[label] = (x, y, lit)
         # sticks (lower left / lower right): recessed ring + cap that moves
-        for i, ((x, y), btn) in enumerate(self._sticks()):
+        for i, ((x, y, radius), btn) in enumerate(self._sticks()):
             ax, ay = sticks[2 * i], sticks[2 * i + 1]
             x = self.expanded_x(x)
-            self.circle(cr, x, y, 19, P["BODY_SHADE"], P["PART_EDGE"])
-            ox, oy = round((ax - 128) / 128 * 6), round((ay - 128) / 128 * 6)
-            lit = self.pressed(btn)
+            self.circle(cr, x, y, radius, P["BODY_SHADE"], P["PART_EDGE"])
+            travel = round(radius * 6 / 19)
+            ox, oy = round((ax - 128) / 128 * travel), round((ay - 128) / 128 * travel)
+            lit = self.stick_clicks and self.pressed(btn)
             moved = abs(ax - 128) > 12 or abs(ay - 128) > 12
-            self.circle(cr, x + ox, y + oy, 12, P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]),
+            self.circle(cr, x + ox, y + oy, round(radius * 12 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]),
                         P["LIT_EDGE"] if (lit or moved) else P["PART_EDGE"])
-            self.circle(cr, x + ox, y + oy, 8, P["LIT"] if lit else self.idle_button_fill(btn, P["CAP"]))
+            self.circle(cr, x + ox, y + oy, round(radius * 8 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["CAP"]))
         # Select / Start: small round buttons above the D-pad and the face buttons
-        for name, (x, y) in (("select", SELECT), ("start", START)):
+        for name, (x, y) in self.small_buttons():
             lit = self.pressed(name)
             self.circle(cr, self.expanded_x(x), y, 4, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]),
                         P["LIT_EDGE"] if lit else P["PART_EDGE"])
 
     def hit_areas(self):
-        """Button -> clickable rectangle on the canvas just drawn."""
-        areas = {label.lower(): (x - 9, y - 9, x + 10, y + 10)
-                 for label, (x, y, _lit) in self.face.items()}
-        for (x, y), name in self._sticks():
-            x = self.expanded_x(x)
-            areas[name] = (x - 20, y - 20, x + 20, y + 20)
-        for name, (x, y) in (("select", SELECT), ("start", START)):
+        """Button -> clickable rectangle on the canvas."""
+        reach = self.layout.face[3] + 2
+        areas = {label.lower(): (x - reach, y - reach, x + reach + 1, y + reach + 1)
+                 for label, (x, y) in self.face_centres()}
+        if self.stick_clicks:
+            for (x, y, radius), name in self._sticks():
+                x = self.expanded_x(x)
+                reach = radius + 1
+                areas[name] = (x - reach, y - reach, x + reach, y + reach)
+        # Narrow shells put these two buttons closer together.
+        for name, (x, y) in self.small_buttons():
             x = self.expanded_x(x)
             areas[name] = (x - 9, y - 7, x + 9, y + 7)
-        areas["l2"] = (L2_X[0], BY - L2_UP - 6, L2_X[1], BY + 2)
-        areas["r2"] = (self.expanded_x(R2_X[0]), BY - L2_UP - 6, self.expanded_x(R2_X[1]), BY + 2)
-        areas["l1"] = (BX - 2, BY - L1_UP - 6, L2_X[0] - 1, BY + 10)
-        areas["r1"] = (self.expanded_x(R2_X[1]) + 1, BY - L1_UP - 6, BX + BW + self.extra_width + 2, BY + 10)
+        by = self.layout.body[1]
+        cap_up, tab_up = self.layout.shoulder_heights
+        shoulders = self.shoulders()
+        for name, _, (tab_left, tab_right) in shoulders:
+            areas[name[0] + "2"] = (tab_left, by - tab_up - 6, tab_right, by + 2)
+        for name, (x0, x1), (tab_left, tab_right) in shoulders:
+            if name == "l1":
+                areas[name] = (x0 - 1, by - cap_up - 6, tab_left - 1, by + 10)
+            else:
+                areas[name] = (tab_right + 1, by - cap_up - 6, x1 + 1, by + 10)
+        return areas
+
+    def damage_areas(self):
+        """Bounds of the animated fills, as exclusive rectangles on the canvas."""
+        _, y, _, _, radius = self.layout.body
+        cap_up, tab_up = self.layout.shoulder_heights
+        areas = {name: (x0, y - cap_up - 1, x1, y + radius)
+                 for name, (x0, x1), _ in self.shoulders()}
+        for name, _, (x0, x1) in self.shoulders():
+            areas[name[0] + "2"] = (x0 - 1, y - tab_up - 1, x1 + 1, y + 3)
+        for label, (x, y) in self.face_centres():
+            r = self.layout.face[3]
+            areas[label.lower()] = (x - r, y - r, x + r + 1, y + r + 1)
+        for name, (x, y) in self.small_buttons():
+            x = self.expanded_x(x)
+            areas[name] = (x - 4, y - 4, x + 4, y + 4)
+        if self.stick_clicks:
+            for (x, y, radius), name in self._sticks():
+                x = self.expanded_x(x)
+                r = round(radius * 12 / 19)  # Controls uses centred caps.
+                areas[name] = (x - r, y - r, x + r, y + r)
         return areas

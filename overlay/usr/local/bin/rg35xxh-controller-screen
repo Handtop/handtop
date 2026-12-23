@@ -51,18 +51,12 @@ except ImportError:
 
     def internal_size(outputs=None):
         return 640, 480
-try:                                   # an older helper: two sticks, as before
-    from handtop_profile.display import stick_count
-except ImportError:
-    def stick_count():
-        return 2
-
-
 OUTPUT = internal_output()
-# The handheld drawing, its geometry and colours: shared with the Controls app.
+# The handheld drawing and selected model are shared with the Controls app.
 sys.path.insert(0, "/usr/local/lib/rg35xxh-controls")
-from handtop_controls.art import (BG, BIT, DARK, LABEL_COL, PH, PW, SCR, SELECT,  # noqa: E402,F401
-                                  START, Painter, src)
+from handtop_controls import device  # noqa: E402
+from handtop_controls.art import (BG, BIT, DARK, LABEL_COL, PH, PW, Painter, layout_for,
+                                  src)  # noqa: E402
 
 TEXT, DIM, OK, WARN = (0.91, 0.92, 0.93), (0.58, 0.62, 0.69), (0.55, 0.85, 0.62), (1.0, 0.80, 0.40)
 # Text drawn on the handheld's own (always dark) screen and body keeps these colours in both themes.
@@ -127,10 +121,8 @@ class Screen(Painter, Gtk.Window):
     def __init__(self):
         super().__init__()
         self.pal = PAL
-        try:
-            self.show_sticks = stick_count()     # the handheld drawn with the sticks it has
-        except Exception:
-            self.show_sticks = 2
+        model_id, self.show_sticks, self.stick_clicks, _ = device.capabilities()
+        self.layout = layout_for(model_id)
         GtkLayerShell.init_for_window(self)
         GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_namespace(self, "rg35xxh-controller-screen")
@@ -422,19 +414,22 @@ class Screen(Painter, Gtk.Window):
             self.text(cr, hint, width / 2, height - 80, 15, TEXT, align="center")
 
     def draw_screen_text(self, cr):
-        # link info on the drawn handheld's own screen (canvas screen at 110,70 100x76 -> x2)
-        x, y = (SCR[0] + SCR[2] / 2) * 2, SCR[1] * 2
+        # Preserve the H's typography. Place the same link info inside the smaller panels.
+        sx, sy, width, height = self.layout.screen
+        x, y = sx * 2 + width, sy * 2
+        spacing = min(1, height / 105)
+        font = max(0.8, spacing)
         if self.st.get("state") != "connected":
-            self.text(cr, "Handtop", x, y + 112, 18, SCREEN_DIM, bold=True, align="center")
+            self.text(cr, "Handtop", x, y + 112 * spacing, 18 * font, SCREEN_DIM, bold=True, align="center")
             return
         rate = self.st.get("rate", 0)
         rssi = self.st.get("rssi")
-        self.text(cr, f"{rate}", x, y + 78, 34, SCREEN_TEXT, bold=True, align="center")
-        self.text(cr, "reports/s", x, y + 98, 13, SCREEN_DIM, align="center")
+        self.text(cr, f"{rate}", x, y + 78 * spacing, 34 * font, SCREEN_TEXT, bold=True, align="center")
+        self.text(cr, "reports/s", x, y + 98 * spacing, 13 * font, SCREEN_DIM, align="center")
         if rssi is not None:
             q = "strong" if rssi >= -70 else "good" if rssi >= -85 else "weak"
-            self.text(cr, f"signal {q}", x, y + 140, 15, SCREEN_OK if q != "weak" else SCREEN_WARN, align="center")
-            self.text(cr, f"{rssi} dBm", x, y + 158, 12, SCREEN_DIM, align="center")
+            self.text(cr, f"signal {q}", x, y + 140 * spacing, 15 * font, SCREEN_OK if q != "weak" else SCREEN_WARN, align="center")
+            self.text(cr, f"{rssi} dBm", x, y + 158 * spacing, 12 * font, SCREEN_DIM, align="center")
 
     def draw_button_labels(self, cr):
         # face-button labels on top of the pixel art (crisp text)
@@ -443,8 +438,9 @@ class Screen(Painter, Gtk.Window):
             # centre of pixel (x, y) on the 2x canvas = (2x + 1, 2y + 1); centre the letter's ink there
             self.text_mid(cr, label, x * 2 + 1, y * 2 + 1, 15,
                           P["LABEL_LIT"] if lit else (P["LABEL"] or LABEL_COL[label]), bold=True)
-        for label, (x, y) in (("SELECT", SELECT), ("START", START)):
-            self.text(cr, label, x * 2, y * 2 - 13, 9, P["LABEL"] or SCREEN_DIM, align="center")
+        for name, (x, y) in self.small_buttons():
+            offset = -13 if self.layout.spread else 15
+            self.text(cr, name.upper(), x * 2, y * 2 + offset, 9, P["LABEL"] or SCREEN_DIM, align="center")
 
 
 def wlopm(arg):

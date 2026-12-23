@@ -67,6 +67,11 @@ if ! python3 -c 'import cairo' 2>/dev/null && /usr/bin/python3 -c 'import cairo,
   /usr/bin/python3 -m pytest -q -p no:cacheprovider src/theme/tests/test_wallpaper.py || bad "pytest (wallpaper, Cairo)"
 fi
 python3 -m pytest -q -p no:cacheprovider src/controls/tests || bad "pytest (src/controls)"
+# Exercise the Controls pixel fixtures with system Cairo when CI's Python uses a separate prefix.
+if ! python3 -c 'import cairo' 2>/dev/null && /usr/bin/python3 -c 'import cairo, pytest' 2>/dev/null; then
+  /usr/bin/python3 -m pytest -q -p no:cacheprovider src/controls/tests/test_art_pixels.py \
+    src/controls/tests/test_button_highlight.py || bad "pytest (Controls, Cairo)"
+fi
 python3 -m pytest -q -p no:cacheprovider src/media/tests || bad "pytest (src/media)"
 python3 -m pytest -q -p no:cacheprovider src/update/tests || bad "pytest (src/update)"
 python3 -m pytest -q -p no:cacheprovider tools/tests/test_release_data.py || bad "pytest (release data)"

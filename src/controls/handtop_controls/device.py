@@ -6,18 +6,18 @@ sys.path.append("/usr/local/lib/handtop-profile")
 
 
 def capabilities():
-    """Return (stick count: 0, 1 = the left one, or 2; has a lid) once when the window is built."""
+    """Return model ID, stick count, stick clicks and lid support from the selected profile."""
     try:
         from handtop_profile import load
-        from handtop_profile import display
     except ImportError:
         logging.getLogger(__name__).warning("Controls: profile helper unavailable; using RG35XX H controls")
-        return 2, False
+        return "rg35xx-h", 2, True, False
 
     profile = load()
     if profile is None:
-        return 2, False
-    return display.stick_count(), profile.get("input.lid", False)
+        return "rg35xx-h", 2, True, False
+    return (profile.id, profile.get("input.sticks", 2), profile.get("input.l3_r3", True),
+            profile.get("input.lid", False))
 
 
 def initial_size():

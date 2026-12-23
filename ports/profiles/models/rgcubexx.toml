@@ -18,7 +18,7 @@ dtb = "sun50i-h700-anbernic-rgcubexx.dtb"
 
 [input]
 sticks = 2
-l3_r3 = false
+l3_r3 = true
 lid = false
 volume_keys = true
 
@@ -46,6 +46,7 @@ ram = "evidence/h700.md#ram-type"
 "boot.default" = "evidence/stock-firmware.md#result"
 "boot.variants.regular.dtb" = "evidence/rgcubexx.md#sources"
 "input.sticks" = "evidence/rgcubexx.md#notes"
+"input.l3_r3" = "evidence/rgcubexx.md#notes"
 "input.lid" = "evidence/h700.md#what-differs"
 "input.volume_keys" = "evidence/rgcubexx.md#from-the-device-tree"
 "outputs.hdmi" = "evidence/rgcubexx.md#from-the-device-tree"
@@ -58,5 +59,4 @@ ram = "evidence/h700.md#ram-type"
 "usb.ports[0].role" = "evidence/h700.md#usb"
 
 [unconfirmed]
-"input.l3_r3" = "The gamepad declares shared button codes. Physical stick clicks need confirmation (evidence/h700.md#the-same-on-every-model)."
 "usb.ports[0].host_mode" = "Handtop host mode and power at the OTG connector need a CubeXX test (evidence/rgcubexx.md#not-confirmed)."

@@ -6,7 +6,7 @@
 
 The window fills the available desktop space. Both tabs work with the pointer and A. L1 (Esc) or ‹ Back goes back from a sub-page. The tab row also holds the **Profile** picker and **Advanced ›**.
 
-- **Buttons** shows the External Controller status screen's pixel-art handheld at 2× in the current theme's handheld colours (`handtop_controls/art.py`). On wider windows the drawing spreads out while keeping the buttons the same size. Buttons you can change have a slow breathing highlight. The editable button under the pointer is drawn as pressed, and locked buttons stay still. With GTK animations disabled, editable buttons keep a steady highlight. Click an editable button to choose its action from the following options.
+- **Buttons** shows the model's pixel-art handheld at 2× in the current theme's handheld colours. The RG35XX H drawing spreads out on wider windows while keeping the buttons the same size. The drawing is shared with the External Controller status screen (`handtop_controls/art.py`). Buttons you can change have a slow breathing highlight. The editable button under the pointer is drawn as pressed, and locked buttons stay still. The breathing highlight blends two cached drawings and repaints the editable button areas so it can stay at its usual animation rate. With GTK animations disabled, editable buttons keep a steady highlight. Click an editable button to choose its action from the following options.
   - Left / right / middle click, Back / Forward (mouse), Copy, Paste, On-screen keyboard, Gamepad mode, Power menu, Nothing
   - **A key…** (Esc, Enter, arrows, F1–F12, letters, digits …), **Key combination…** (tick Ctrl / Alt / Shift / Super, pick the key), **Open an app…** (the app drawer's apps), **Run a macro…**, **Record macro (start / pause)**
 - **Pointer & more:** pointer speed, acceleration (Off / Normal / Precise), scroll speed (**Try…** opens the scroll test page), natural scrolling, gamepad buttons (by position: bottom = Xbox A, as before / by label: A = A, local gamepad mode only), vibration (buzzes at each value as you set it, also while dragging), Re-center sticks.
@@ -17,7 +17,7 @@ The virtual Xbox pad is present while the input daemon runs and stays idle outsi
 
 On models without sticks, the drawing, combination pickers and settings show the available controls. Hold Y by default and use the D-pad to scroll. Pick **Hold to scroll** to move that action to another button. Copy and Paste are still available to bind.
 
-On models with one stick (the RG40XX V), the drawing shows that stick; it moves the pointer, and **while Y is held it scrolls** instead (the D-pad scrolls too, as on models without sticks; **Hold to scroll** moves that to another button). L3 is there (copy by default), R3 isn't; Advanced → Sticks shows the one stick, without **Swap sticks** and the right-stick axes.
+On models with one stick (the RG40XX V), the drawing shows that stick; it moves the pointer, and **while Y is held it scrolls** instead (the D-pad scrolls too, as on models without sticks; **Hold to scroll** moves that to another button). The Buttons drawing offers stick clicks only when the model profile declares them. The RG40XX V has L3 (Copy by default). Advanced → Sticks shows the one stick, without **Swap sticks** and the right-stick axes.
 
 On models with a lid, **Pointer & more** has a **Closing the lid** choice. **Sleep** is the default. **Screen off** leaves music, SSH and downloads running. Opening the lid wakes the handheld or turns the screen back on. The lid action is suspended while an External Controller mode is active. Controls saves the choice as `lid_action = sleep` or `lid_action = screen_off` under `[settings]`, using the same profiles and boot-file overrides as other settings.
 
@@ -92,7 +92,6 @@ A profile can be linked to apps (Advanced → Profiles → **Apps…** → **Add
 ## Planned
 
 - **A live button test.** A view that lights each button, stick and trigger as it is pressed, like Steam's controller test. Testers expect this from a drawn controller (#66). It could reuse the live stick feed (`rg35xxh-controls-sticks`) for buttons. Keep it separate from editing, so a lit button there always means "pressed" and on the Buttons page "can be changed".
-- **Per-model drawings.** Every model is drawn as the RG35XX H today (sticks hidden on models without them, one stick on the RG40XX V). Draw each model's own handheld: the RG35XX SP (clamshell), RG40XX V and RG CubeXX together. From then on, every newly supported model ships with its own drawing from its first release. The drawing is shared with the External Controller status screen (`art.py`), so both get it.
 
 ## Files
 
