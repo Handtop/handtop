@@ -287,6 +287,7 @@ def test_rear_tabs_stay_close_to_the_shell(model, status):
 
 @pytest.mark.parametrize("model", ["rg35xx-sp", "rg40xx-v"])
 def test_rear_controls_leave_the_front_outline_clear(model):
+    # The status screen shows the back-button tabs idle and lights them while pressed.
     status = StatusHandheld(art.DARK, profile_for(model), IDLE)
     idle = handheld_image(status)
     status.state = BUSY
@@ -297,8 +298,8 @@ def test_rear_controls_leave_the_front_outline_clear(model):
     for name, cx, cy in status.rear_buttons():
         assert cx < x or cx > x + w
         start = cy * idle.get_stride() + 4 * cx
-        assert not any(idle.get_data()[start:start + 4])
-        assert any(busy.get_data()[start:start + 4]), name
+        assert any(idle.get_data()[start:start + 4]), name
+        assert idle.get_data()[start:start + 4] != busy.get_data()[start:start + 4], name
 
 
 @pytest.mark.parametrize("model", ["rg35xx-sp", "rg40xx-v", "rgcubexx"])
@@ -309,6 +310,8 @@ def test_shell_pixels_mirror_horizontally(model, theme_id, tmp_path, monkeypatch
     # Mask just the face controls, grille and LEDs. Keep every shell pixel, the
     # screen, the SP hinge and both CubeXX bumpers, including their shared seams.
     monkeypatch.setattr(status, "_draw_front_controls", lambda *_: None)
+    # The back-button tabs carry mirrored labels; their shapes are checked by the rear pill tests.
+    monkeypatch.setattr(status, "_draw_rear_buttons", lambda *_: None)
     surface = handheld_image(status)
     pixels = surface.get_data().cast("I")
     x, top, width, height, radius = status.layout.body
@@ -357,7 +360,7 @@ def test_cube_front_bumpers_and_rear_triggers(name, buttons_down, triggers, poin
     assert hh.set_hover(name)
     hover = handheld_image(hh)
     offset = y * idle.get_stride() + x * 4
-    assert bool(any(idle.get_data()[offset:offset + 4])) == name.endswith("1")
+    assert any(idle.get_data()[offset:offset + 4])   # bumpers and trigger tabs show while idle
     assert any(pressed.get_data()[offset:offset + 4])
     assert bytes(pressed.get_data()) != bytes(idle.get_data())
     for cy in range(t, b):

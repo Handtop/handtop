@@ -261,7 +261,7 @@ class Painter:
     layout = LAYOUTS["rg35xx-h"]
     show_sticks = 2
     stick_clicks = True
-    show_rear = False
+    show_rear = True  # back-button tabs: idle, or lit while pressed
     rear_mid_y = PH // 2
 
     def controls_bounds(self):
@@ -548,7 +548,7 @@ class Painter:
 
     def _draw_rear_buttons(self, cr, trig):
         p = self.pal
-        # Controls always shows the rear buttons. Status only shows them on press.
+        # Controls and the status screen both show the back buttons: idle, or lit while pressed.
         for name, x, y in self.rear_buttons():
             lit = self.pressed(name) if name.endswith("1") else trig[0 if name == "l2" else 1] > 0
             if self.show_rear or lit:
