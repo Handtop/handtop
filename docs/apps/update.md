@@ -63,10 +63,11 @@ One window at a time (`$XDG_RUNTIME_DIR/rg35xxh-update.lock`).
 
 An offer shows the signed summary as a sentence and a list. When the release has a cover, Update
 adds it below the channel and download size as soon as it loads. **Release notes ›** opens details
-for that version, including any screenshots and known issues. Press A or tap a collapsed section
-to expand it. Links show their destination host and open in your browser when you activate them.
-Use the scrollbar or Up and Down to read, Left and Right to move between controls, and **Back**
-to return. You can go back while notes are loading.
+for that version, including any screenshots and known issues. Move the pointer with the D-pad and
+press A to expand a collapsed section or open an inline link in your browser. Each link shows
+its destination host. Use the scrollbar to read and **Back** to return. With a keyboard, use
+Up and Down to scroll and Left and Right to move between buttons. You can go back while notes are
+loading.
 
 The main page, including the last-install card, offers notes for the installed release. Detailed
 notes are available for supported Handtop releases. Debian-only offers, development builds and

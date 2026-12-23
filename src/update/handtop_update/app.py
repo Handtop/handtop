@@ -40,8 +40,7 @@ CSS = b"""
 .rg-notes-title { font-size: 1.2em; font-weight: bold; }
 .rg-notes-heading { font-size: 1.1em; font-weight: bold; }
 .rg-notes-subheading { font-weight: bold; }
-.rg-notes-link { padding: 3px 8px; }
-.rg-notes-link label { text-decoration-line: underline; }
+.rg-notes-rich link { color: inherit; }
 """
 
 

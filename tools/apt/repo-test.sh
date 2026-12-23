@@ -412,5 +412,93 @@ client "$D" legacy current "$T/0.6.3" "$T/0.6.3"
 [ "$before" = "$(hash "$O/dists/trixie-stable/InRelease")" ]
 ok "retry only the failed delivery without re-signing"
 
+# Verify the offer after aptly and signed APT, then the installed control through dpkg-query.
+python3 - "$HERE/../.." "$T" <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+top, temp = map(Path, sys.argv[1:])
+builder = runpy.run_path(str(top / "build/pkg/build-platform-debs.py"))
+changelog = temp / "notes-changelog.md"
+changelog.write_text(
+    '## v0.6.5\nA "fresh" start: café, 한글\n\n'
+    '- **Sound: louder?** A longer description.\n'
+    '- **Update: more detail.** More words.\n'
+    '- **Fixes: panel…** More words.\n'
+    '- **Keyboard:** Another change.\n',
+    encoding="utf-8")
+os.environ.update(HANDTOP_RELEASE_VERSION="0.6.5", HANDTOP_CHANGELOG=str(changelog))
+fields = builder["meta_fields"]()
+builder["deb"](temp, "handtop", "0.6.5", "all", [], "Notes fixture", "New summary.", fields=fields)
+for version in ("0.6.3", "0.6.4"):
+    old = {"Handtop-Release": version, "Handtop-Changes": "\n Older offer.\n Still readable."}
+    if version == "0.6.4":
+        old["Handtop-Changes-JSON"] = '["Malformed list.", 42]'
+    builder["deb"](temp, "handtop", version, "all", [], "Notes fixture", "Legacy summary.", fields=old)
+PY
+R add "$T"/handtop_0.6.[345]_all.deb >/dev/null
+R snapshot notes >/dev/null
+R publish notes trixie-testing >/dev/null
+sign_public
+deliver official current "$O"
+{
+  cat "$T/0.6.4"
+  printf 'handtop 0.6.5 all %s\n' "$(hash "$T/handtop_0.6.5_all.deb")"
+} > "$T/notes-manifest"
+client "$O" official current "$T/0.6.4" "$T/notes-manifest" "$T/0.6.3"
+
+# Use the same cold arm64 APT setup as client-test. APT_CONFIG also reaches the real worker.
+N="$T/notes-client"
+mkdir -p "$N/etc/apt.conf.d" "$N/etc/sources.list.d" "$N/etc/preferences.d" "$N/lists/partial" "$N/cache/archives/partial"
+: > "$N/status"
+gpg --batch --dearmor < "$HANDTOP_MIGRATE_KEY" > "$N/key.gpg"
+printf 'deb [arch=arm64 signed-by=%s] file:%s trixie-testing main\n' "$N/key.gpg" "$O" > "$N/etc/sources.list"
+cat > "$N/apt.conf" <<APT
+Dir::Etc "$N/etc";
+Dir::State "$N";
+Dir::State::status "$N/status";
+Dir::Cache "$N/cache";
+APT::Architecture "arm64";
+Debug::NoLocking "1";
+APT::Update::Error-Mode "any";
+APT
+APT_CONFIG="$N/apt.conf" apt-get update > "$N/update.log" 2>&1 || { cat "$N/update.log"; exit 1; }
+if grep -Eq '^(W|E):' "$N/update.log"; then cat "$N/update.log"; exit 1; fi
+mkdir -p "$N/dpkg"
+{
+  printf 'Status: install ok installed\n'
+  dpkg-deb -f "$T/handtop_0.6.5_all.deb"
+  printf '\n'
+} > "$N/dpkg/status"
+APT_CONFIG="$N/apt.conf" DPKG_ADMINDIR="$N/dpkg" python3 - "$HERE/../.." <<'PY'
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+
+top = Path(sys.argv[1])
+read_offer = runpy.run_path(str(top / "overlay/usr/local/sbin/handtop-update"))["release_notes"]
+read_installed = runpy.run_path(str(top / "src/update/handtop_update/worker.py"))["installed_details"]
+expected_offer = ['A "fresh" start: café, 한글', "Sound: louder?", "Update: more detail", "Fixes: panel…",
+                  "Keyboard"]
+expected_legacy = ['A "fresh" start: café, 한글.', "Sound: louder?", "Update: more detail.", "Fixes: panel…",
+                   "Keyboard."]
+stanza = subprocess.check_output(["apt-cache", "show", "handtop=0.6.5"], encoding="utf-8")
+assert re.findall(r"^Version: (.*)$", stanza, re.M) == ["0.6.5"], stanza
+offer = read_offer("0.6.5")
+assert offer == {"release": "0.6.5", "lines": expected_offer}, offer
+# Older workers read only Handtop-Changes and its continuation lines.
+legacy = re.search(r"^Handtop-Changes:([^\n]*(?:\n[ \t][^\n]*)*)", stanza, re.M)[1].strip()
+assert legacy.splitlines() == [" ".join(expected_legacy)], legacy
+for version in ("0.6.3", "0.6.4"):
+    assert read_offer(version) == {"release": version, "lines": ["Older offer. Still readable."]}
+installed = read_installed()
+assert installed == ("0.6.5", "0.6.5", expected_legacy), installed
+PY
+ok "signed aptly offer keeps ordered summary lines, with legacy and installed fallbacks"
+
 echo "repo-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

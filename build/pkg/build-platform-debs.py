@@ -15,6 +15,7 @@ handtop-platform-h700: provides handtop-platform and depends on the modules pack
 handtop: depends on every Handtop package of this version.
 """
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -97,6 +98,8 @@ def release_notes(changelog, release, limit=12):
             continue                                       # only the first paragraph's summary
         else:
             t = plain(line)
+        if not t:
+            continue
         cap = 100 if lines else 200
         if len(t) > cap:
             t = t[:cap - 3].rsplit(" ", 1)[0] + "..."
@@ -113,7 +116,12 @@ def meta_fields():
     notes = release_notes(os.environ.get("HANDTOP_CHANGELOG") or
                           os.path.join(os.path.dirname(os.path.dirname(HERE)), "CHANGELOG.md"), rel)
     if notes:
-        f["Handtop-Changes"] = "\n " + "\n ".join(notes)
+        # Aptly folds continuation lines. End each item in the legacy field with punctuation
+        # so it reads as a paragraph, and preserve the original titles in the single-line field.
+        legacy = (line.rstrip(":").rstrip() for line in notes)
+        f["Handtop-Changes"] = "\n " + "\n ".join(
+            line if line.endswith((".", "!", "?", "…", "。", "！", "？")) else line + "." for line in legacy)
+        f["Handtop-Changes-JSON"] = json.dumps(notes, separators=(",", ":"))
     return f
 
 

@@ -243,6 +243,7 @@ hu download >/dev/null 2>&1 && bad "download replaced a scheduled plan" || ok "d
 echo "== apply with tty1 unavailable (HANDTOP_UPDATE_CHROOT)"
 fat_on; out=$(hu apply || true); fat_off; echo "$out"
 [[ "$out" == *"Preparing the update."*"Checking the downloaded files."*"Checking the release kept for going back."* ]] &&
+  [[ "$out" == *"Do not switch off (attempt 1 of "*"Checking the installation plan."*"Starting the package installer."*"Handtop: Installing updates ("* ]] &&
   grep -Eq 'Handtop: Installing updates \([0-9]+%\): [a-z0-9]' <<<"$out" &&
   ok "preparation and apt progress without tty1" || bad "missing progress without tty1"
 # (captured first: with pipefail, grep -q closing the pipe early would fail the pipeline)

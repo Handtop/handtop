@@ -303,6 +303,12 @@ Before `consented`, any stop puts everything back (`undo`), and the next run put
 - **Version:** `RELEASE_VERSION` when HEAD carries the tag `v$RELEASE_VERSION`, otherwise `RELEASE_VERSION+<date>.g<hash>`. `HANDTOP_RELEASE=1` (release builds) turns a missing tag into a hard failure (#81). `build/09b-packages.sh`.
 - **FFmpeg:** a changed build needs a higher `FFMPEG_HANDTOP_REV`, recorded with `tools/ffmpeg-inputs.sh --update`. CI checks it. Never record changed inputs under a released revision.
 
+The metapackage keeps separate `Handtop-Changes` lines for installed-package readers. Aptly
+folds that field to one line in `Packages`, so its items end with punctuation for older workers.
+`Handtop-Changes-JSON` carries the ordered summary and titles in one field with the original
+list styling. The worker uses it only from the selected version's stanza and falls back to
+`Handtop-Changes` if the companion is missing or invalid.
+
 **Archive** ([../apt-repository.md](../apt-repository.md))
 
 The official archive at `https://apt.handtop.org` serves Stable and Testing from a single aptly

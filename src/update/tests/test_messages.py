@@ -1,6 +1,7 @@
 """Worker diagnostics and maintenance progress, without the card or a live apt database."""
 from contextlib import nullcontext
 from importlib import machinery, util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +22,31 @@ def worker(monkeypatch, tmp_path):
     loader.exec_module(module)
     module.LOGDIR = str(tmp_path)
     return module
+
+
+@pytest.mark.parametrize("companion", [
+    None, "{broken", "[]", '{"text":"one"}', '["one", 2]', '["  "]', r'["one\ntwo"]', r'["\ud800"]',
+])
+def test_release_notes_falls_back_to_legacy_field(worker, companion):
+    stanza = ("Package: handtop\nVersion: 0.6.5\nHandtop-Release: 0.6.5\n"
+              "Handtop-Changes:\n First sentence.\n Second: café!\n")
+    if companion is not None:
+        stanza += f"Handtop-Changes-JSON: {companion}\n"
+    worker.run = Mock(return_value=result(stanza))
+    assert worker.release_notes("0.6.5") == {
+        "release": "0.6.5", "lines": ["First sentence.", "Second: café!"]}
+
+
+def test_release_notes_selects_only_the_requested_stanza(worker):
+    lines = ['Embedded punctuation: "a, b"; café.', "장치가 준비됐습니다!", "Update: more detail"]
+    worker.run = Mock(return_value=result(
+        'Package: handtop\nVersion: 0.6.6\nHandtop-Release: 0.6.6\nHandtop-Changes-JSON: ["Other."]\n\n'
+        "Package: handtop\nVersion: 0.6.5\nHandtop-Release: 0.6.5\n"
+        f"Handtop-Changes: {' '.join(lines)}.\n"
+        f"Handtop-Changes-Json: {json.dumps(lines)}\n"))
+    assert worker.release_notes("0.6.5") == {"release": "0.6.5", "lines": lines}
+    worker.run.assert_called_once_with(["apt-cache", "show", "handtop=0.6.5"], timeout=60, check=False)
+    assert worker.release_notes("0.6.4") == {"release": None, "lines": []}
 
 
 LOCALSEND = """Reading package lists...
@@ -159,9 +185,14 @@ def test_no_status_fd_still_runs_the_exact_install(worker):
     worker.os = Mock()
     worker.os.memfd_create.side_effect = OSError
     worker.run = Mock()
+    worker.console = Mock()
+    events = Mock()
+    events.attach_mock(worker.console, "console")
+    events.attach_mock(worker.run, "run")
     opts = worker.apt_opts(True)
     log = Mock()
     worker.apt_install({"packages": [{"name": "foo", "new": "3"}]}, opts, 92, log)
+    assert events.mock_calls[0] == call.console("Starting the package installer.")
     assert "Dpkg::Use-Pty=0" in opts
     worker.run.assert_called_once_with(
         ["apt-get", "-q", "-y", "--no-download", "--no-remove", "-o", "Dir::Cache::archives=" + worker.CACHE]

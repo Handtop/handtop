@@ -24,10 +24,12 @@ def parse(doc, release=RELEASE):
 def test_valid_and_forward_compatible():
     doc = document()
     doc["unrecognized"] = {"link": "http://example.com/"}
-    doc["sections"][0]["blocks"].append({"type": "future", "text": 42})
+    blocks = doc["sections"][0]["blocks"]
+    known_types = [block["type"] for block in blocks]
+    blocks.append({"type": "future", "text": 42})
     parsed = parse(doc)
     assert "unrecognized" not in parsed
-    assert len(parsed["sections"][0]["blocks"]) == 4
+    assert [block["type"] for block in parsed["sections"][0]["blocks"]] == known_types
     assert parsed["sections"][0]["blocks"][0]["text"][5] == {"text": "<code>&", "code": True}
     doc["cover"] = image_metadata(png())
     assert parse(doc)["cover"] == doc["cover"]

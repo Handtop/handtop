@@ -1,4 +1,4 @@
-"""GTK widgets for release notes. All document text goes through plain-text labels."""
+"""GTK widgets for release notes. Rich text is escaped before building label markup."""
 import gi
 
 gi.require_version("GdkPixbuf", "2.0")
@@ -50,56 +50,36 @@ def summary(parent, lines):
             _append(parent, items)
 
 
-def styled_label(runs):
-    text, offset = [], 0
-    attrs = Pango.AttrList()
-    for run in runs:
-        chunk = _text(run["text"])
-        text.append(chunk)
-        end = offset + len(chunk.encode("utf-8"))
-        for key, make in (("bold", lambda: Pango.attr_weight_new(Pango.Weight.BOLD)),
-                          ("italic", lambda: Pango.attr_style_new(Pango.Style.ITALIC)),
-                          ("code", lambda: Pango.attr_family_new("monospace"))):
-            if run.get(key):
-                attr = make()
-                attr.start_index, attr.end_index = offset, end
-                attrs.insert(attr)
-        offset = end
-    widget = label("".join(text))
-    widget.set_attributes(attrs)
-    return widget
-
-
-def _launch(link):
+def _activate_link(_label, uri):
     try:
-        Gio.AppInfo.launch_default_for_uri(link, None)
+        Gio.AppInfo.launch_default_for_uri(uri, None)
     except GLib.Error:
         pass
+    return True  # Suppress GTK's default launch, including on a browser error.
 
 
-def _rich_text(parent, runs):
-    pending = []
+def _rich_label(runs):
+    markup = []
     for run in runs:
-        if "link" not in run:
-            pending.append(run)
-            continue
-        if pending:
-            _append(parent, styled_label(pending))
-            pending = []
-        link = run["link"]
-        button = Gtk.Button(halign=Gtk.Align.START)
-        button.get_style_context().add_class("rg-notes-link")
-        button.add(styled_label([run, {"text": f" ({run['host']})"}]))
-        button.connect("clicked", lambda _b, uri=link: _launch(uri))
-        _append(parent, button)
-    if pending:
-        _append(parent, styled_label(pending))
+        chunk = GLib.markup_escape_text(_text(run["text"]))
+        for key, tag in (("bold", "b"), ("italic", "i"), ("code", "tt")):
+            if run.get(key):
+                chunk = f"<{tag}>{chunk}</{tag}>"
+        if "link" in run:
+            host = GLib.markup_escape_text(run["host"])
+            uri = GLib.markup_escape_text(run["link"])
+            chunk = f'<a href="{uri}">{chunk} ({host})</a>'
+        markup.append(chunk)
+    widget = label("", "rg-notes-rich")
+    widget.set_markup("".join(markup))
+    widget.connect("activate-link", _activate_link)
+    return widget
 
 
 def _items(parent, items, depth=0):
     for item in items:
         body = _bullet(parent, depth)
-        _rich_text(body, item["text"])
+        _append(body, _rich_label(item["text"]))
         _items(body, item.get("items", []), depth + 1)
 
 
@@ -209,9 +189,7 @@ class NotesPage(Gtk.Box):
         for block in blocks:
             kind = block["type"]
             if kind == "paragraph":
-                paragraph = _column()
-                _rich_text(paragraph, block["text"])
-                _append(parent, paragraph)
+                _append(parent, _rich_label(block["text"]))
             elif kind == "heading":
                 _append(parent, label(block["text"], "rg-notes-subheading"))
             elif kind == "list":

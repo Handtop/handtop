@@ -7,6 +7,7 @@ from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import warnings
 
 from PIL import Image, PngImagePlugin
@@ -55,9 +56,14 @@ class ChangelogTest(unittest.TestCase):
         for release, expected in SUMMARIES.items():
             with self.subTest(release=release):
                 path = FIXTURES / "rich-changelog.md" if release == RELEASE else TOP / "CHANGELOG.md"
-                with warnings.catch_warnings():
+                with warnings.catch_warnings(), patch.dict("os.environ", {
+                    "HANDTOP_RELEASE_VERSION": release, "HANDTOP_CHANGELOG": str(path),
+                }):
                     warnings.simplefilter("ignore", ResourceWarning)
-                    self.assertEqual(builder.release_notes(path, release), expected)
+                    fields = builder.meta_fields()
+                self.assertEqual(json.loads(fields["Handtop-Changes-JSON"]), expected)
+                self.assertEqual(fields["Handtop-Changes"].split("\n ")[1:],
+                                 [expected[0], *(title + "." for title in expected[1:])])
                 summary, changes = read_release(path, release)
                 if release == "0.6.1":
                     self.assertTrue(summary.startswith(expected[0].removesuffix("...")))

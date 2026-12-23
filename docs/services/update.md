@@ -115,8 +115,9 @@ console can lose a line. It doesn't stop installation.
   “Reading the battery level” appears only if the first reading fails and the worker will retry.
 - “Checking the downloaded files” comes before hashing the archives. “Checking the release kept
   for going back” appears when that release needs checking.
-- The attempt number is followed by lines such as `Installing updates (42%): libfoo`, then the result.
-  The percentage comes from apt's `pmstatus` records. A package may be unpacked and configured at
+- After the attempt number, an update or migration shows “Checking the installation plan” and
+  “Starting the package installer” before its first percentage. The percentage comes from apt's
+  `pmstatus` records, for example `Installing updates (42%): libfoo`. A package may be unpacked and configured at
   different times. The worker shows each new package at the next read and limits repeat messages
   to one every two seconds.
 
@@ -158,8 +159,9 @@ the desktop's shutdown took about 6 s from tapping Restart; in the maintenance b
 `handtop-update-apply.service` 3.3 s and on to "Preparing the update" 1.0 s. The first text appeared
 17 s after the tap, and the desktop was back after 1 min 35 s. One quiet stretch remains with text on
 screen: about 30 s between "Installing 8 updates" and the first progress line, while the install
-checks the card against the plan and apt loads its lists. The SP's several minutes stay unexplained;
-if it comes back, time each gap within its own boot with `journalctl -o short-monotonic`.
+checks the card against the plan and apt loads its lists. The worker now names these steps on screen
+before the percentage appears. The SP's several minutes stay unexplained. If it comes back, time
+each gap within its own boot with `journalctl -o short-monotonic`.
 
 ## recovery.txt
 

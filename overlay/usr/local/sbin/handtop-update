@@ -1012,27 +1012,25 @@ def restore_legacy_holds(keep_journal=False):
 
 
 def release_notes(version):
-    """The Handtop release and its short notes, from the handtop metapackage's control data in the
-    signed index (Handtop-Release, Handtop-Changes)."""
+    """Read the selected metapackage's summary from the signed APT index."""
     p = run(["apt-cache", "show", "handtop=%s" % version], timeout=60, check=False)
-    rel, lines, inside = None, [], False
-    for line in p.stdout.splitlines():
-        if line.startswith("Handtop-Release:"):
-            rel = line.split(":", 1)[1].strip()
-            inside = False
-        elif line.startswith("Handtop-Changes:"):
-            inside = True
-            first = line.split(":", 1)[1].strip()
-            if first:
-                lines.append(first)
-        elif inside and line.startswith(" "):
-            lines.append(line.strip())
-        elif line.strip() == "":
-            if rel or lines:
-                break
-        else:
-            inside = False
-    return {"release": rel, "lines": lines}
+    for stanza in p.stdout.split("\n\n"):
+        fields = {name.lower(): value.strip() for name, value in
+                  re.findall(r"^([\w-]+):([^\n]*(?:\n[ \t][^\n]*)*)", stanza, re.M)}
+        if fields.get("package") != "handtop" or fields.get("version") != version:
+            continue
+        try:
+            lines = json.loads(fields.get("handtop-changes-json", ""))
+            if (isinstance(lines, list) and lines and
+                    all(isinstance(line, str) and line.strip() and "\0" not in line and
+                        line.splitlines() == [line] for line in lines)):
+                "".join(lines).encode("utf-8")
+                return {"release": fields.get("handtop-release") or None, "lines": lines}
+        except (ValueError, RecursionError):
+            pass
+        return {"release": fields.get("handtop-release") or None,
+                "lines": [line.strip() for line in fields.get("handtop-changes", "").splitlines()]}
+    return {"release": None, "lines": []}
 
 
 def repair_testing():
@@ -2874,6 +2872,7 @@ def check_against_plan(plan, opts):
 def apt_install(plan, opts, timeout, log):
     cmd = (["apt-get", "-q", "-y", "--no-download", "--no-remove", "-o", "Dir::Cache::archives=" + CACHE]
            + opts + ["install"] + plan_targets(plan))
+    console("Starting the package installer.")
     # A full pipe would block apt or make it fail with EAGAIN. A private RAM file
     # needs no reader thread, no extra waits and no writes to the card.
     try:
@@ -3170,6 +3169,8 @@ def cmd_apply():
                 else "Moving Handtop %s onto packages (%d to install)" % (plan["from"]["release"], len(plan["packages"]))
                 if plan["kind"] == "migrate"
                 else "Installing %d updates" % len(plan["packages"]), attempts + 1, MAX_ATTEMPTS))
+            if plan["kind"] in ("update", "migrate"):
+                console("Checking the installation plan.")
             log("attempt %d of %d" % (attempts + 1, MAX_ATTEMPTS))
             log("plan: %s" % json.dumps(plan))
             log.sync()

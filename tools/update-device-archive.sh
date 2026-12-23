@@ -64,9 +64,24 @@ cp "$WORK"/pkg/*.deb "$SRC_WORK"/pkg-ffmpeg/*.deb "$A/r1/"
 cp "$A"/r1/*.deb "$P2"/*.deb "$A/r2/"
 for r in r1 r2; do
   sleep 1.1   # r2's index must be newer than r1's: apt asks "modified since?" and the server compares seconds
-  (cd "$A/$r" && dpkg-scanpackages -m . /dev/null 2>/dev/null > Packages &&
-   apt-ftparchive -o APT::FTPArchive::Release::Origin=Handtop -o APT::FTPArchive::Release::Label=Handtop \
-     -o APT::FTPArchive::Release::Suite=trixie-stable release . > ../Release.tmp && mv ../Release.tmp Release)
+  (
+    cd "$A/$r"
+    dpkg-scanpackages -m . /dev/null 2>/dev/null > Packages
+    if [ "$r" = r2 ]; then
+      # Model aptly's folded legacy field so only the companion can give r1 separate offer lines.
+      awk '
+        /^Handtop-Changes:/ { notes = $0; sub(/[[:blank:]]+$/, "", notes); next }
+        notes && /^[[:blank:]]/ { sub(/^[[:blank:]]+/, ""); notes = notes " " $0; next }
+        notes { print notes; notes = "" }
+        { print }
+        END { if (notes) print notes }
+      ' Packages > Packages.folded
+      mv Packages.folded Packages
+    fi
+    apt-ftparchive -o APT::FTPArchive::Release::Origin=Handtop -o APT::FTPArchive::Release::Label=Handtop \
+      -o APT::FTPArchive::Release::Suite=trixie-stable release . > ../Release.tmp
+    mv ../Release.tmp Release
+  )
 done
 ln -sfn r1 "$A/current"
 [ -n "${SUDO_USER:-}" ] && chown -R "$SUDO_USER:" "$A"

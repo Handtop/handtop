@@ -57,6 +57,10 @@ def labels(widget):
     return [child.get_text() for child in walk(widget) if isinstance(child, Gtk.Label)]
 
 
+def find_label(root, text):
+    return next(widget for widget in walk(root) if isinstance(widget, Gtk.Label) and widget.get_text() == text)
+
+
 @pytest.fixture
 def preview(tmp_path, monkeypatch):
     monkeypatch.setenv("HANDTOP_NOTES_DIR", str(tmp_path))
@@ -282,40 +286,54 @@ def test_offer_cover_and_details_images_load_on_demand(preview, tmp_path, monkey
     assert len(slot.get_children()) == 1
 
 
-def test_styles_toggles_directions_and_explicit_link_activation(preview, monkeypatch, tmp_path):
+def test_inline_links_wrapping_escaping_and_explicit_activation(preview, monkeypatch, tmp_path):
     body = "<b>A & β > α</b>"
-    plain = notes_view.styled_label([{"text": body}])
-    styled = notes_view.styled_label([{"text": body, "bold": True, "italic": True, "code": True}])
-    assert plain.get_text() == styled.get_text() == body
-    assert not plain.get_use_markup() and not styled.get_use_markup()
-    attr_list = styled.get_attributes()
-    assert len(attr_list.get_attributes()) == 3
-    assert all(x.end_index == len(body.encode("utf-8")) for x in attr_list.get_attributes())
-
+    uri = 'https://example.org/?a="b"&c=d'
+    second = "https://handtop.org/"
     doc = document()
+    doc["sections"][0]["blocks"].insert(0, {
+        "type": "paragraph", "text": [
+            {"text": body, "link": uri, "bold": True, "italic": True, "code": True},
+            " then read these notes for a closer look at the changes in this release" * 3 + " (",
+            {"text": "more", "link": second}, ").",
+        ],
+    })
     doc["sections"][0]["blocks"].extend([{"type": "paragraph", "text": ["More updates. " * 35]}] * 6)
     write_document(tmp_path, doc)
     launch = Mock()
-    monkeypatch.setattr(notes_view, "_launch", launch)
+    monkeypatch.setattr(notes_view.Gio.AppInfo, "launch_default_for_uri", launch)
     window = preview(page="results")
     find_button(window.stack.get_visible_child(), "Release notes ›").clicked()
     settled(window, "notes")
     page = window.stack.get_visible_child()
+    text = body + " (example.org)" + doc["sections"][0]["blocks"][0]["text"][1] + "more (handtop.org))."
+    paragraph = find_label(page, text)
+    drain_until(lambda: paragraph.get_layout().get_line_count() > 1)
+    markup = paragraph.get_label()
+    assert markup.count("<a href=") == 2
+    assert "&quot;b&quot;&amp;c=d" in markup and "&lt;b&gt;A &amp; β &gt; α&lt;/b&gt;" in markup
+    assert "<tt><i><b>" in markup
+    find_label(page, "See the Update guide (handtop.org) for help checking for updates.")
+    find_label(page, "More about Handtop (handtop.org)")
     toggle = find_button(page, "▸ Which packages appear?")
-    link = find_button(page, "Update guide (github.com)")
-    assert toggle and link and not link.get_mapped()
+    link = find_label(page, "Update guide (github.com)")
+    assert toggle and not link.get_mapped()
+    launch.assert_not_called()
+    assert paragraph.emit("activate-link", uri)
+    launch.assert_called_once_with(uri, None)
+    assert paragraph.emit("activate-link", second)
+    assert launch.call_count == 2 and launch.call_args.args == (second, None)
     assert window._key(window.win, SimpleNamespace(keyval=Gdk.KEY_Right))
     assert window.win.get_focus() == toggle
     toggle.clicked()
     assert link.get_mapped() and window.win.get_focus() == toggle
-    launch.assert_not_called()
-    window._key(window.win, SimpleNamespace(keyval=Gdk.KEY_Right))
-    assert window.win.get_focus() == link
-    link.clicked()
-    launch.assert_called_once_with("https://github.com/Handtop/handtop")
+    assert window._key(window.win, SimpleNamespace(keyval=Gdk.KEY_Right))
+    assert window.win.get_focus() == toggle
+    assert link.emit("activate-link", "https://github.com/Handtop/handtop")
+    assert launch.call_count == 3
     toggle.clicked()
     assert not link.get_mapped() and window.win.get_focus() == toggle
-    assert launch.call_count == 1
+    assert launch.call_count == 3
     adj = page.scroll.get_vadjustment()
     drain_until(lambda: adj.get_upper() > adj.get_page_size())
     adj.set_value(0)
