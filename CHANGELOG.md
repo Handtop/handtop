@@ -1,5 +1,20 @@
 # Handtop changelog
 
+## v0.6.5
+Controls draws every handheld, the Update offer and release notes read better, and the Reporter can include your previous session's logs.
+
+- **Controls draws your handheld.** The RG35XX SP (open clamshell), RG40XX V and RG CubeXX each have their own drawing on **Buttons** instead of the RG35XX H's. The buttons on the back are labelled tabs beside the drawing: click one to change L1, L2, R1 or R2. The M button, and the round function button below the RG40XX V's screen, open **F (tap)**. The RG35XX H drawing is unchanged. More in the [Controls guide](docs/apps/controls.md)
+- **The External Controller screen shows your handheld too.** While the handheld is a controller for another device, its screen shows the same drawing, with every button lighting up while you press it, back buttons included. Stick clicks light up on the RG40XX V (L3) and RG CubeXX (L3 and R3). More in the [External Controller guide](docs/apps/external-controller.md)
+- **Controls uses less of the processor.** The breathing highlight on **Buttons** takes about a third of the processor time it did on the RG35XX H.
+- **Update: clearer offers and release notes.** The offer lists a release's highlights line by line, as they were written. Links in the release notes stay inside their sentence and show the site they open. While a release installs, the screen says "Checking the installation plan." and "Starting the package installer." before the first percentage, instead of staying silent. More in the [Update guide](docs/apps/update.md)
+- **Reporter: logs from your previous session.** A report can include the previous session's window manager, taskbar and screen layout logs (labwc, Waybar and kanshi), handled like the other logs: you see every line and can leave any of them out. This helps when the problem made you log out or restart. More in the [Reporter guide](docs/apps/reporter.md)
+- **App drawer: every row fits on the RG CubeXX.** On the square screen, Glass, Pocket and High contrast use slightly shorter tiles so all six rows show, and the other themes use five columns. The drawer also gets its column count from the theme, so it no longer falls back to four columns when it starts slowly.
+- **Fixes:** the boot log names the model and Handtop version it ran on (it said "RG35XX H" on every model). The zram swap no longer ends "Failed" at every shutdown.
+- **Security updates from Debian, in the images and the update:** sudo.
+- **Known limit — the new offer and install steps show from the next update.** The update to v0.6.5 is offered and installed by the Update app you have now: its offer shows the summary as before, links in these notes show as buttons, and the install screen shows no step lines.
+- **Test required models:** unchanged: the RG35XX SP and RG40XX V have their first test reports, the RG CubeXX still waits for its first full test report. New images are in the v0.6.5 "Test required" pre-release. Each model's status: [ports/README.md](ports/README.md)
+- **For builders:** the `handtop` metapackage also carries its summary as `Handtop-Changes-JSON`, one line the archive keeps intact. The worker reads it and falls back to `Handtop-Changes`, whose items now end with punctuation. Controls and the status screen draw each model from a per-model table in `src/controls/handtop_controls/art.py`; stick count and stick clicks come from the profile (`input.l3_r3` is now true for the RG40XX V and RG CubeXX). The theme renderer writes the drawer's cell width into its stylesheet. At login, labwc's log and the helper logs that start fresh are moved to `.log.old`, one copy each. A `zramswap.service` drop-in only turns the swap off at shutdown. The weekly upstream check scans the pinned nwg-drawer with govulncheck, and the LibreELEC check counts only commits that change the files Handtop carries. Release notes put each link at the end of its paragraph or list item: [docs/release-notes.md](docs/release-notes.md)
+
 ## v0.6.4
 Release notes with pictures in Update, Moonlight that fits your screen, C and C++ compilers, and Controls shows which buttons you can change.
 

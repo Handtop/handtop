@@ -41,6 +41,8 @@ two levels inside a section. Put `<details><summary>Title</summary>` and `</deta
 own lines. Use blank lines around the Markdown inside a toggle so GitHub renders it.
 
 Use `**bold**`, `*italic*`, backticks for inline code and `[text](https://example.org)`.
+Put each link at the end of its paragraph or list item, with no surrounding parentheses or
+trailing punctuation: Update before v0.6.5 shows each link as its own button after the text.
 Repository-relative links point to the file at the release tag. Escape literal Markdown
 punctuation with a backslash when needed. Other raw HTML, fenced code, block quotes, ordered
 lists, nested toggles and deeper lists produce errors. Text outside the supported inline
