@@ -77,3 +77,39 @@ def test_wider_art_moves_the_right_targets_without_changing_their_size():
     assert painter.hit_areas() == {k: v for k, v in wide.items() if k not in ("l3", "r3")}
     painter.show_sticks = True
     assert painter.hit_areas() == wide
+
+
+def test_open_sp_proportions_and_controls():
+    sp = art.layout_for("rg35xx-sp")
+    x, y, w, h, _ = sp.body
+    _, top, lid_width, lid_height, _ = sp.lid
+    assert 0.54 < w / (y + h - top) < 0.58
+    assert w == lid_width and top + lid_height < y
+    assert 0.84 * w < sp.screen[2] < w
+    assert sp.dpad_well > sp.dpad[2] and sp.face_well > sum(sp.face[2:])
+    assert sp.function[1] < sp.dpad[1] == sp.face[1] < sp.speaker[1] < sp.select[1]
+    assert sp.select[0] < x + w // 2 < sp.start[0] and sp.pill is None
+    assert len(sp.leds) == 2 and all(l + width >= x + w and width > height for l, _, width, height in sp.leds)
+
+
+def test_vertical_shell_and_controls():
+    v = art.layout_for("rg40xx-v")
+    x, y, w, h, corner = v.body
+    assert v.bottom_right >= 3 * corner and v.screen[2] >= 0.9 * w
+    assert v.screen[1] + v.screen[3] < v.function[1] < v.dpad[1] < v.select[1] < v.sticks[0][1]
+    assert v.dpad[0] < v.select[0] < x + w // 2 < v.start[0] < v.face[0]
+    assert v.pill[0] > v.pill[1] and v.stick_surround > v.sticks[0][2]
+    assert v.sticks[0][0] < x + w // 2 < v.speaker[0] and v.speaker[1] < y + h
+
+
+def test_cube_screen_margins_and_controls():
+    cube = art.layout_for("rgcubexx")
+    _, y, _, h, _ = cube.body
+    sx, sy, sw, sh = cube.screen
+    assert sw == sh and 0 < sy - y < y + h - sy - sh <= 0.08 * h
+    assert cube.function[0] < sx < sx + sw < cube.select[0] < cube.start[0]
+    assert cube.pill[0] > cube.pill[1] and cube.select[1] == cube.start[1] > cube.sticks[1][1]
+    x, y, gap, radius = cube.face
+    led_x, led_y, width, _ = cube.leds[0]
+    assert sx + sw < led_x and led_x + width <= x - gap - radius
+    assert abs(led_y - (y - gap)) <= 2

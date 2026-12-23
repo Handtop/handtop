@@ -23,6 +23,8 @@ def breathing_amount(seconds):
 
 
 class Handheld(art.Painter):
+    show_rear = True
+
     def __init__(self, pal, show_sticks, stick_clicks=True, model_id="rg35xx-h"):
         self.pal = pal
         self.show_sticks = show_sticks
@@ -34,8 +36,8 @@ class Handheld(art.Painter):
 
     def set_editable(self, enabled, locked):
         targets = self.hit_areas() if enabled else {}
-        self.editable = {name for name, _ in actions.BUTTONS
-                         if name in targets and f"desktop.{name}" not in locked}
+        self.editable = {name for name in targets
+                         if name in actions.BUTTON_NAMES and f"desktop.{name}" not in locked}
 
     def set_hover(self, name):
         hover = name if name in self.editable else None
@@ -102,6 +104,7 @@ class ButtonDrawing:
         self.hh.extra_width = art.extra_width(width) if self.hh.layout.spread else 0
         x, y, crop_width, _ = self.hh.controls_bounds()
         self.origin = ox, oy = max(0, (width - crop_width * k) // 2) - x * k, -y * k
+        self.hh.rear_mid_y = (height - 2 * oy) // (2 * k)
         self.areas = self.hh.hit_areas()
         self.damage = tuple((ox + x0 * k, oy + y0 * k, (x1 - x0) * k, (y1 - y0) * k)
                             for name, (x0, y0, x1, y1) in self.hh.damage_areas().items()
@@ -171,9 +174,10 @@ class ButtonDrawing:
             art.src(cr, color)
             cr.show_text(s)
 
+        size = self.hh.face_label_size()
         for label, (x, y) in self.hh.face_centres():
             lit = self.hh.hover == label.lower()
-            text(label, x, y, 15, P["LABEL_LIT"] if lit else (P["LABEL"] or art.LABEL_COL[label]))
+            text(label, x, y, size, P["LABEL_LIT"] if lit else (P["LABEL"] or art.LABEL_COL[label]))
         for label, x, y in self.hh.button_tags():
             text(label, x, y, 9, foreground, bold=False)
 

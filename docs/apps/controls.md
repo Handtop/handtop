@@ -15,6 +15,8 @@ The window fills the available desktop space. Both tabs work with the pointer an
 
 The virtual Xbox pad is present while the input daemon runs and stays idle outside local gamepad mode. [Moonlight player order](../services/input-daemon.md#moonlight-player-order)
 
+The **M** button on the RG35XX SP and RG CubeXX and the round function button below the RG40XX V screen open **F (tap)**. The same warning and trial apply as in **Advanced → More buttons**. Click the tabs beside the shell to edit the back buttons. On the SP and V, the tabs sit halfway down each side with **L2** above **L1** and **R2** above **R1**. On the CubeXX, the **L2/R2** tabs sit beside the **L1/R1** bumpers at the top corners.
+
 On models without sticks, the drawing, combination pickers and settings show the available controls. Hold Y by default and use the D-pad to scroll. Pick **Hold to scroll** to move that action to another button. Copy and Paste are still available to bind.
 
 On models with one stick (the RG40XX V), the drawing shows that stick; it moves the pointer, and **while Y is held it scrolls** instead (the D-pad scrolls too, as on models without sticks; **Hold to scroll** moves that to another button). The Buttons drawing offers stick clicks only when the model profile declares them. The RG40XX V has L3 (Copy by default). Advanced → Sticks shows the one stick, without **Swap sticks** and the right-stick axes.

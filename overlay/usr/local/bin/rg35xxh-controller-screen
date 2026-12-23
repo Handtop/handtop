@@ -55,9 +55,10 @@ OUTPUT = internal_output()
 # The handheld drawing and selected model are shared with the Controls app.
 sys.path.insert(0, "/usr/local/lib/rg35xxh-controls")
 from handtop_controls import device  # noqa: E402
-from handtop_controls.art import (BG, BIT, DARK, LABEL_COL, PH, PW, Painter, layout_for,
-                                  src)  # noqa: E402
+from handtop_controls.art import (BG, BIT, DARK, LABEL_COL, PH, PW, SCALE, Painter, layout_for,
+                                  paint_pixels, src)  # noqa: E402
 
+SIDE_MARGIN = 20
 TEXT, DIM, OK, WARN = (0.91, 0.92, 0.93), (0.58, 0.62, 0.69), (0.55, 0.85, 0.62), (1.0, 0.80, 0.40)
 # Text drawn on the handheld's own (always dark) screen and body keeps these colours in both themes.
 SCREEN_TEXT, SCREEN_DIM, SCREEN_OK, SCREEN_WARN = TEXT, DIM, OK, WARN
@@ -291,16 +292,10 @@ class Screen(Painter, Gtk.Window):
         width, height = self.fallback_size or (widget.get_allocated_width(), widget.get_allocated_height())
         src(cr, BG)
         cr.paint()
-        art = cairo.ImageSurface(cairo.FORMAT_ARGB32, PW, PH)
-        self.draw_handheld(cairo.Context(art))
+        ox, oy = (width - SCALE * PW) // 2, (height - SCALE * PH) // 2
+        paint_pixels(cr, self, ox, oy)
         cr.save()
-        cr.translate((width - 2 * PW) // 2, (height - 2 * PH) // 2)
-        cr.save()
-        cr.scale(2, 2)
-        cr.set_source_surface(art, 0, 0)
-        cr.get_source().set_filter(cairo.FILTER_NEAREST)
-        cr.paint()
-        cr.restore()
+        cr.translate(ox, oy)
         self.draw_screen_text(cr)
         self.draw_button_labels(cr)
         cr.restore()
@@ -372,7 +367,7 @@ class Screen(Painter, Gtk.Window):
             self.icon_path = path
         if self.icon:
             cr.save()
-            cr.translate(20, 18)
+            cr.translate(SIDE_MARGIN, 18)
             cr.scale(2, 2)
             cr.set_source_surface(self.icon, 0, 0)
             cr.get_source().set_filter(cairo.FILTER_NEAREST)
@@ -397,14 +392,14 @@ class Screen(Painter, Gtk.Window):
         if cap is not None:
             col = WARN if cap <= 20 and not charging else TEXT
             label = f"{cap}%"
-            self.text(cr, label, width - 20, 46, 22, col, bold=True, align="right")
+            self.text(cr, label, width - SIDE_MARGIN, 46, 22, col, bold=True, align="right")
             cr.select_font_face("Noto Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
             cr.set_font_size(22)
             tw = cr.text_extents(label).x_advance
             img = self.battery_icon(cap, charging)
             if img:
                 cr.save()
-                cr.translate(round(width - 20 - tw - 10 - 2 * img.get_width()), 27)
+                cr.translate(round(width - SIDE_MARGIN - tw - 10 - 2 * img.get_width()), 27)
                 cr.scale(2, 2)
                 cr.set_source_surface(img, 0, 0)
                 cr.get_source().set_filter(cairo.FILTER_NEAREST)
@@ -434,12 +429,13 @@ class Screen(Painter, Gtk.Window):
     def draw_button_labels(self, cr):
         # face-button labels on top of the pixel art (crisp text)
         P = self.pal
+        size = self.face_label_size()
         for label, (x, y, lit) in getattr(self, "face", {}).items():
             # centre of pixel (x, y) on the 2x canvas = (2x + 1, 2y + 1); centre the letter's ink there
-            self.text_mid(cr, label, x * 2 + 1, y * 2 + 1, 15,
+            self.text_mid(cr, label, x * 2 + 1, y * 2 + 1, size,
                           P["LABEL_LIT"] if lit else (P["LABEL"] or LABEL_COL[label]), bold=True)
         for name, (x, y) in self.small_buttons():
-            offset = -13 if self.layout.spread else 15
+            offset = -13 if self.layout.spread else self.layout.tag_offset * 2 + 3
             self.text(cr, name.upper(), x * 2, y * 2 + offset, 9, P["LABEL"] or SCREEN_DIM, align="center")
 
 

@@ -131,20 +131,19 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
             cur = _lab("", hexpand=True)
             g.attach(cur, 1, i, 1, 1)
             b = Gtk.Button(label="Change…")
-            b.connect("clicked", lambda _b, bt=button: self._change_more(bt))
+            b.connect("clicked", lambda _b, bt=button: self.open_action(bt, origin="advanced"))
             g.attach(b, 2, i, 1, 1)
             self.more_rows[button] = (cur, b)
 
-    def _change_more(self, button):
+    def _confirm_more(self, button, warning):
         d = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=Gtk.MessageType.WARNING,
                               buttons=Gtk.ButtonsType.NONE, text=f"Change {A.button_name(button)}?")
-        d.format_secondary_text(A.warning(button, self.sticks) + "\n\nThe change runs 15 s on trial, then asks to keep it.")
+        d.format_secondary_text(warning + "\n\nThe change runs 15 s on trial, then asks to keep it.")
         d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Change", Gtk.ResponseType.OK)
         d.set_default_response(Gtk.ResponseType.CANCEL)
         r = d.run()
         d.destroy()
-        if r == Gtk.ResponseType.OK:
-            self.open_action(button, origin="advanced")
+        return r == Gtk.ResponseType.OK
 
     def _lit(self):
         """The theme's highlight for controls (status.lit: the pressed-button colour on the handheld

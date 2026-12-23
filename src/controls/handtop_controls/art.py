@@ -1,14 +1,18 @@
 """Pixel art shared by Controls and the External Controller status screen.
 
-Drawn on a half-resolution canvas (PW x PH, whole pixels, no antialiasing) and shown scaled 2x.
+Drawn on a half-resolution grid (whole pixels, no antialiasing) and shown scaled 2x.
 Painter.draw_handheld() needs report() -> (buttons, hat, sticks, triggers) and pressed(name).
 The colours come from the current theme's status.* entries (theme.env), with DARK as the fallback.
 """
 from dataclasses import dataclass
-from math import ceil, floor
+from functools import lru_cache
+from itertools import groupby
+from math import ceil, floor, isqrt, sqrt
 
 PW, PH = 320, 240
 SCALE = 2
+TAB_W, TAB_H, TAB_GAP = 21, 11, 5
+TAB_BODY_GAP = 4
 
 
 @dataclass(frozen=True)
@@ -20,11 +24,21 @@ class Layout:
     sticks: tuple
     select: tuple
     start: tuple
-    led: tuple
-    triggers: tuple
+    leds: tuple = ()
+    function: tuple | None = None  # x, y, radius, printed letter (if any)
+    pill: tuple | None = None      # Select/Start half-width, half-height and rise at each end
+    tag_offset: int = 8
+    bezel: int = 3
+    triggers: tuple = ()
     shoulder_heights: tuple = (4, 6)
+    rear: tuple = ()              # back buttons on each side, top to bottom
     lid: tuple | None = None
-    round_dpad: bool = False
+    speaker: tuple | None = None
+    dpad_well: int = 0
+    face_well: int = 0
+    stick_surround: int = 0
+    bottom_right: int | None = None
+    grips: bool = False
     spread: bool = False
 
 
@@ -35,39 +49,111 @@ LAYOUTS = {
         body=(30, 60, 260, 126, 18), screen=(90, 69, 140, 105),
         dpad=(61, 109, 20, 6), face=(260, 109, 14, 7),
         sticks=((61, 156, 19), (260, 156, 19)),
-        select=(73, 80), start=(246, 80), led=(270, 83),
+        select=(73, 80), start=(246, 80), leds=((270, 83, 2, 2),),
         triggers=((54, 77), (243, 266)), spread=True,
     ),
     # ports/evidence/rg35xx-sp.md and https://anbernic.com/products/rg35xxsp
-    # Open clamshell, with the 4:3 display in the lid and the shoulder tabs by the hinge.
+    # Front view: the hinge separates two nearly square halves of the open clamshell.
     "rg35xx-sp": Layout(
-        body=(102, 127, 116, 62, 10), lid=(102, 52, 116, 76, 9),
-        screen=(120, 56, 80, 60), dpad=(126, 151, 13, 4), face=(194, 151, 9, 5),
-        sticks=(), select=(151, 172), start=(169, 172), led=(208, 177),
-        triggers=((117, 132), (188, 203)), shoulder_heights=(3, 5),
+        body=(117, 119, 86, 71, 5), lid=(117, 38, 86, 71, 5),
+        screen=(122, 45, 76, 57), bezel=2, rear=(2, 1),
+        dpad=(140, 146, 10, 3), face=(180, 146, 8, 4), sticks=(), dpad_well=17, face_well=17,
+        function=(160, 129, 4, "M"), speaker=(160, 164),
+        select=(152, 181), start=(168, 181), tag_offset=-8,
+        leds=((200, 130, 4, 2), (200, 135, 4, 2)),
     ),
     # ports/evidence/rg40xx-v.md and https://anbernic.com/products/rg-40xxv
-    # A tall single shell, slim bezel, one stick at the lower left.
+    # The shell curves around the speaker. Only the left well holds a stick.
     "rg40xx-v": Layout(
-        body=(115, 50, 90, 137, 10), screen=(120, 56, 80, 60),
-        dpad=(135, 136, 13, 4), face=(185, 136, 9, 5),
-        sticks=((134, 166, 11),), select=(151, 154), start=(169, 154), led=(160, 52),
-        triggers=((131, 145), (175, 189)), shoulder_heights=(3, 5),
+        body=(110, 38, 100, 152, 5), bottom_right=18,
+        screen=(114, 42, 92, 69), bezel=2, rear=(2, 1),
+        dpad=(131, 135, 12, 4), face=(189, 135, 9, 4),
+        sticks=((140, 169, 12),), stick_surround=15, speaker=(193, 174),
+        function=(160, 126, 4, None),
+        select=(152, 144), start=(168, 144), pill=(5, 2, 1), tag_offset=6,
     ),
     # ports/evidence/rgcubexx.md and https://anbernic.com/products/rg-cubexx
-    # Square display between the round D-pad and the grips, with both sticks below.
+    # The front bumpers follow the top of the grips. Only L2/R2 are on the back.
     "rgcubexx": Layout(
-        body=(27, 43, 266, 154, 28), screen=(89, 49, 142, 142),
-        dpad=(58, 96, 18, 6), face=(262, 96, 13, 7),
-        sticks=((59, 145, 16), (261, 145, 16)),
-        select=(56, 172), start=(264, 172), led=(280, 69),
-        triggers=((58, 79), (241, 262)), round_dpad=True,
+        body=(18, 39, 284, 162, 28), grips=True, screen=(88, 45, 144, 144), bezel=1,
+        dpad=(57, 85, 19, 6), dpad_well=22, face=(266, 85, 15, 8),
+        sticks=((58, 143, 19), (261, 143, 19)), function=(69, 178, 6, "M"),
+        select=(251, 178), start=(270, 178), pill=(7, 4, 0), leds=((241, 69, 2, 2),),
+        rear=(2,),
     ),
 }
 
 
 def layout_for(model_id):
     return LAYOUTS.get(model_id, LAYOUTS["rg35xx-h"])
+
+
+# Insets from the left edge of the CubeXX shell, one per scanline. The same steps
+# define the right edge and the seam under each bumper, including in translucent themes.
+GRIP_TOP = (45, 33, 29, 25, 22, 20, 18, 16, 15, 14, 13, 12, 11, 10, 9)
+GRIP_BOTTOM = (9, 9, 10, 10, 11, 11, 12, 12, 13, 14, 15, 16, 18, 19, 21, 24, 28, 35)
+BUMPER_TOP = (42, 35, 30, 26, 22)
+BUMPER_LEFT = BUMPER_TOP + (19, 17, 16, 15, 14, 13, 13, 13, 13)
+BUMPER_RIGHT = (52, 53, 54, 54, 54) + GRIP_TOP[:9]
+
+
+def _pixel_paths(rows):
+    """Trace integer spans because Cairo can round opposite curves to different pixels."""
+    import cairo
+
+    cr = cairo.Context(cairo.RecordingSurface(cairo.CONTENT_ALPHA, None))
+
+    def path(spans):
+        cr.new_path()
+        y = 0
+        for (left, right), group in groupby(spans):
+            height = sum(1 for _ in group)
+            if right > left:
+                cr.rectangle(left, y, right - left, height)
+            y += height
+        return cr.copy_path()
+
+    # Keep a one-pixel rim along horizontal steps as well as the sides.
+    inside = [(0, 0)]
+    for above, (left, right), below in zip(rows, rows[1:], rows[2:]):
+        inside.append((max(above[0], left + 1, below[0]), min(above[1], right - 1, below[1])))
+    return path(rows), path(inside)
+
+
+@lru_cache
+def _shell_paths(width, height, radius, bottom_right=None, grips=False):
+    if grips:
+        # Each pair gives the length and inset of a vertical step in the side curve.
+        steps = ((3, 8), (5, 7), (5, 6), (6, 5), (6, 4), (7, 3), (8, 2), (10, 1),
+                 (44, 0), (8, 1), (5, 2), (5, 3), (4, 4), (4, 5), (3, 6), (3, 7), (3, 8))
+        side = tuple(x for n, x in steps for _ in range(n))
+        left = right = GRIP_TOP + side + GRIP_BOTTOM
+        assert len(left) == height
+    else:
+        def corner(r):
+            return tuple(round(r - sqrt(r * r - (r - y - 0.5) ** 2)) for y in range(r))
+
+        top = corner(radius)
+        bottom = corner(bottom_right) if bottom_right else top
+        left = top + (0,) * (height - 2 * radius) + top[::-1]
+        right = top + (0,) * (height - radius - len(bottom)) + bottom[::-1]
+    return _pixel_paths([(l, width - r) for l, r in zip(left, right)])
+
+
+@lru_cache
+def _pill_paths(half_width, radius):
+    """Odd-sized pills and discs with a whole pixel at the centre of each round end."""
+    rows = []
+    for dy in range(-radius, radius + 1):
+        # Include pixel centres within radius + 0.5 of either end's centre.
+        inset = radius - isqrt(radius * (radius + 1) - dy * dy)
+        rows.append((inset, 2 * half_width + 1 - inset))
+    return _pixel_paths(rows)
+
+
+@lru_cache
+def _bumper_paths():
+    return _pixel_paths(list(zip(BUMPER_LEFT, BUMPER_RIGHT)))
 
 
 def extra_width(width):
@@ -133,9 +219,17 @@ def src(cr, c):
         cr.set_source_rgb(*c)
 # HID report (rg35xxh-btpad): bytes 0-1 buttons, 2 hat (0-7, 8 = centre), 3-6 sticks LX LY RX RY,
 # 7-8 triggers. Button bits follow the Xbox layout; the handheld's face labels are Nintendo-style.
-BIT = {"xa": 0, "xb": 1, "xx": 2, "xy": 3, "l1": 4, "r1": 5, "select": 6, "start": 7, "l3": 8, "r3": 9}
+BIT = {"xa": 0, "xb": 1, "xx": 2, "xy": 3, "l1": 4, "r1": 5, "select": 6, "start": 7, "l3": 8, "r3": 9,
+       "f": 10}  # BTN_MODE (Home) in the services' generic status report
 FACE = {"X": "xy", "A": "xb", "B": "xa", "Y": "xx"}      # physical label -> Xbox button
 HAT_DIRS = {0: "u", 1: "ur", 2: "r", 3: "dr", 4: "d", 5: "dl", 6: "l", 7: "ul"}
+MARKS = {
+    "M": ("10001", "11011", "10101", "10001", "10001"),
+    "L": ("100", "100", "100", "100", "111"),
+    "R": ("110", "101", "110", "101", "101"),
+    "1": ("010", "110", "010", "010", "111"),
+    "2": ("111", "001", "111", "100", "111"),
+}
 
 
 def status_palette():
@@ -167,18 +261,57 @@ class Painter:
     layout = LAYOUTS["rg35xx-h"]
     show_sticks = 2
     stick_clicks = True
+    show_rear = False
+    rear_mid_y = PH // 2
 
     def controls_bounds(self):
         """Canvas crop for Controls, with room for its shoulder and small-button labels."""
         x, y, w, h, _ = self.layout.body
-        top = min(y - 13, self.layout.lid[1]) if self.layout.lid else y - 13
+        if self.layout.grips:
+            # The trigger tabs fit in the space beside the curved top corners.
+            return 2, y - 13, PW - 4, h + 15
+        if self.layout.rear:
+            top = (self.layout.lid or self.layout.body)[1] - 2
+            return x - 32, top, w + 64, y + h + 2 - top
+        top = y - 13
         return x - 4, top, w + 8 + self.extra_width, y + h + 2 - top
 
     def small_buttons(self):
         return (("select", self.layout.select), ("start", self.layout.start))
 
+    def face_label_size(self):
+        return min(15, self.layout.face[3] * 2 + 2)
+
+    def rear_buttons(self):
+        if not self.layout.rear:
+            return ()
+        bx, by, _, _, _ = self.layout.body
+        if self.layout.grips:
+            # CubeXX triggers sit beside the front bumpers, above the flared grips.
+            x, y = bx - 5, by + 4
+        else:
+            x, y = bx - TAB_BODY_GAP - TAB_W // 2 - 1, self.rear_mid_y
+        step = TAB_H + TAB_GAP
+        top = y - (len(self.layout.rear) - 1) * step // 2
+        return tuple((f"{side}{number}", cx, top + i * step)
+                     for side, cx in (("l", x), ("r", PW - 1 - x))
+                     for i, number in enumerate(self.layout.rear))
+
+    def bumpers(self):
+        """CubeXX front bumpers, in half-resolution canvas coordinates."""
+        if not self.layout.grips:
+            return ()
+        x, y, w, _, _ = self.layout.body
+        outer, inner = min(BUMPER_LEFT), max(BUMPER_RIGHT)
+        top = y - len(BUMPER_TOP)
+        bottom = top + len(BUMPER_LEFT)
+        return (("l1", (x + outer, top, x + inner, bottom)),
+                ("r1", (x + w - inner, top, x + w - outer, bottom)))
+
     def shoulders(self):
         """Corner caps and slanted inner tabs, from left to right."""
+        if not self.layout.triggers:
+            return ()
         x, _, w, _, _ = self.layout.body
         left, right = self.layout.triggers
         right = tuple(self.expanded_x(pos) for pos in right)
@@ -193,6 +326,11 @@ class Painter:
 
     def button_tags(self):
         """Shoulder and small-button labels for the Controls crop."""
+        small = tuple((name.capitalize(), self.expanded_x(bx), by + self.layout.tag_offset)
+                      for name, (bx, by) in self.small_buttons())
+        if not self.layout.triggers:
+            return tuple((name.upper(), (l + r - 1) // 2, top - 5)
+                         for name, (l, top, r, _) in self.bumpers()) + small
         x, y, w, _, _ = self.layout.body
         cap_up, tab_up = self.layout.shoulder_heights
         left, right = self.layout.triggers
@@ -200,8 +338,7 @@ class Painter:
                 ("R2", self.expanded_x(sum(right) / 2), y - tab_up - 5),
                 ("L1", x + 4, y - cap_up - 5),
                 ("R1", self.expanded_x(x + w - 4), y - cap_up - 5),
-                *((name.capitalize(), self.expanded_x(bx), by + 8)
-                  for name, (bx, by) in self.small_buttons()))
+                *small)
 
     def _sticks(self):
         """The sticks drawn: (centre, name of its click), left first. show_sticks may be a count or,
@@ -245,6 +382,25 @@ class Painter:
         x, y, w, h, r = self.layout.body
         self.rrect_path(cr, x, y, w + self.extra_width, h, r)
 
+    @staticmethod
+    def _panel(cr, paths, x, y, fill, edge, mirror=False):
+        import cairo
+
+        outer, inner = paths
+        cr.save()
+        cr.translate(x, y)
+        if mirror:
+            cr.scale(-1, 1)
+        cr.new_path()
+        cr.append_path(outer)
+        src(cr, fill)
+        cr.fill_preserve()
+        cr.append_path(inner)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        src(cr, edge)
+        cr.fill()
+        cr.restore()
+
     def tab_path(self, cr, x0, x1):
         y = self.layout.body[1]
         up = self.layout.shoulder_heights[1]
@@ -277,13 +433,7 @@ class Painter:
         cr.close_path()
 
     @staticmethod
-    def rrect(cr, x, y, w, h, r, fill, edge=None):
-        cr.new_path()
-        cr.arc(x + w - r, y + r, r, -1.5708, 0)
-        cr.arc(x + w - r, y + h - r, r, 0, 1.5708)
-        cr.arc(x + r, y + h - r, r, 1.5708, 3.1416)
-        cr.arc(x + r, y + r, r, 3.1416, 4.7124)
-        cr.close_path()
+    def fill_path(cr, fill, edge=None):
         src(cr, fill)
         if edge:
             cr.fill_preserve()
@@ -292,6 +442,10 @@ class Painter:
             cr.stroke()
         else:
             cr.fill()
+
+    def rrect(self, cr, x, y, w, h, r, fill, edge=None):
+        self.rrect_path(cr, x, y, w, h, r)
+        self.fill_path(cr, fill, edge)
 
     @staticmethod
     def circle(cr, x, y, r, fill, edge=None, odd=False):
@@ -309,21 +463,124 @@ class Painter:
         else:
             cr.fill()
 
+    def _draw_lid(self, cr):
+        p = self.pal
+        x, y, w, h, r = self.layout.lid
+        self._panel(cr, _shell_paths(w, h, r), x, y, p["BODY"], p["BODY_EDGE"])
+        top = y + h
+        height = self.layout.body[1] - top
+        self._panel(cr, _shell_paths(w - 2, height, 3), x + 1, top, p["BODY_SHADE"], p["BODY_EDGE"])
+        self.rect(cr, x + 3, top + 2, w - 6, height - 4, p["BODY"])
+        for offset in (7, 13):
+            self.rect(cr, x + offset, top, 1, height, p["BODY_EDGE"])
+            self.rect(cr, x + w - 1 - offset, top, 1, height, p["BODY_EDGE"])
+        self.rect(cr, x + w // 2 - 1, top, 2, height, p["BODY_EDGE"])
+
+    def _draw_speaker(self, cr):
+        p = self.pal
+        x, y = self.layout.speaker
+        if self.layout.lid:
+            for dx in range(-6, 7, 4):
+                for dy in range(-6, 7, 4):
+                    self.rect(cr, x + dx, y + dy, 1, 1, p["PART_EDGE"])
+        else:
+            self.circle(cr, x, y, 12, p["BODY_SHADE"], p["PART_EDGE"])
+            self.circle(cr, x, y, 10, p["PART"], p["BODY_EDGE"])
+            cr.save()
+            cr.arc(x, y, 8, 0, 6.2832)
+            cr.clip()
+            for dx in range(-12, 13, 4):
+                cr.move_to(x + dx - 8, y + 8)
+                cr.line_to(x + dx + 8, y - 8)
+            src(cr, p["PART_EDGE"])
+            cr.set_line_width(1)
+            cr.stroke()
+            cr.restore()
+
+    def _mark(self, cr, label, x, y, lit):
+        """Keep small printed marks on the same pixel grid as their buttons."""
+        p = self.pal
+        width = sum(len(MARKS[c][0]) for c in label) + len(label) - 1
+        x -= width // 2
+        for c in label:
+            for row, line in enumerate(MARKS[c]):
+                for col, pixel in enumerate(line):
+                    if pixel == "1":
+                        cr.rectangle(x + col, y + row - 2, 1, 1)
+            x += len(MARKS[c][0]) + 1
+        src(cr, p["LABEL_LIT"] if lit else (p["LABEL"] or p["LIT"]))
+        cr.fill()
+
+    def _pill(self, cr, x, y, w, h, fill, edge):
+        self._panel(cr, _pill_paths(w, h), x - w, y - h, fill, edge)
+
+    def _draw_small_buttons(self, cr):
+        p = self.pal
+        for name, (x, y) in self.small_buttons():
+            x = self.expanded_x(x)
+            lit = self.pressed(name)
+            fill = p["LIT"] if lit else self.idle_button_fill(name, p["PART"])
+            edge = p["LIT_EDGE"] if lit else p["PART_EDGE"]
+            if self.layout.pill:
+                w, h, rise = self.layout.pill
+                if not rise:
+                    self._pill(cr, x, y, w, h, fill, edge)
+                    continue
+                # Centre the two round ends on pixels, as for the face buttons.
+                cr.new_path()
+                cr.arc(x + w - h + 0.5, y - rise + 0.5, h, -1.5708, 1.5708)
+                cr.arc(x - w + h + 0.5, y + rise + 0.5, h, 1.5708, 4.7124)
+                cr.close_path()
+                self.fill_path(cr, fill, edge)
+            elif self.layout.lid:
+                self._pill(cr, x, y, 6, 6, p["BODY_SHADE"], p["BODY_EDGE"])
+                self._pill(cr, x, y, 4, 4, fill, edge)
+            else:
+                self.circle(cr, x, y, 4, fill, edge)
+        if self.layout.function:
+            x, y, radius, letter = self.layout.function
+            lit = self.pressed("f")
+            self._pill(cr, x, y, radius, radius,
+                       p["LIT"] if lit else self.idle_button_fill("f", p["PART"]),
+                       p["LIT_EDGE"] if lit else p["PART_EDGE"])
+            if letter:
+                self._mark(cr, letter, x, y, lit)
+
+    def _draw_rear_buttons(self, cr, trig):
+        p = self.pal
+        # Controls always shows the rear buttons. Status only shows them on press.
+        for name, x, y in self.rear_buttons():
+            lit = self.pressed(name) if name.endswith("1") else trig[0 if name == "l2" else 1] > 0
+            if self.show_rear or lit:
+                self._pill(cr, x, y, TAB_W // 2, TAB_H // 2,
+                           p["LIT"] if lit else self.idle_button_fill(name, p["PART"]),
+                           p["LIT_EDGE"] if lit else p["PART_EDGE"])
+                self._mark(cr, name.upper(), x, y, lit)
+
+    def _draw_bumpers(self, cr):
+        p = self.pal
+        x, _, w, _, _ = self.layout.body
+        for name, (_, top, _, _) in self.bumpers():
+            lit = self.pressed(name)
+            self._panel(cr, _bumper_paths(), x if name == "l1" else x + w, top,
+                        p["LIT"] if lit else self.idle_button_fill(name, p["PART"]),
+                        p["LIT_EDGE"] if lit else p["PART_EDGE"], mirror=name == "r1")
+
     def draw_handheld(self, cr):
         import cairo
 
         cr.set_antialias(cairo.ANTIALIAS_NONE)
         P = self.pal
         _, hat, sticks, trig = self.report()
-        hat_dir = HAT_DIRS.get(hat, "")
         layout = self.layout
         bx, by, bw, bh, br = layout.body
         cap_up, _ = layout.shoulder_heights
         width = bw + self.extra_width
         shoulders = self.shoulders()
         if layout.lid:
-            self.rrect(cr, *layout.lid, P["BODY"], P["BODY_EDGE"])
-            self.rrect(cr, bx + 32, by - 7, bw - 64, 9, 3, P["BODY_SHADE"], P["BODY_EDGE"])
+            self._draw_lid(cr)
+        self._draw_rear_buttons(cr, trig)
+        self._draw_bumpers(cr)
         # L1 / R1: corner caps. Outer shape = the body's rounded rect raised by L1_UP at the top
         # with radius L1_R, so it is L1_UP thick on top and tapers to 0 down the side. Each cap
         # runs under the L2/R2 tab (drawn next, in front), so its top outline meets the tab's
@@ -336,12 +593,8 @@ class Painter:
             self.clip_outside(cr, self.body_path)                   # only the part above the body
             self.clip_outside(cr, lambda c: self.tab_path(c, *tab))  # ... and not under the tab
             self.rrect_path(cr, bx, by - cap_up, width, bh + cap_up, br)
-            src(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]))
-            cr.fill_preserve()
-            edge = P["LIT_EDGE"] if lit else P["PART_EDGE"]
-            src(cr, edge)
-            cr.set_line_width(1)
-            cr.stroke()
+            self.fill_path(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]),
+                           P["LIT_EDGE"] if lit else P["PART_EDGE"])
             cr.restore()
         # L2 / R2: slanted tabs above the top edge (the body drawn next covers their base)
         for (name, _, (x0, x1)), value in zip(shoulders, trig):
@@ -351,30 +604,44 @@ class Painter:
             self.clip_outside(cr, self.body_path)
             cr.new_path()
             self.tab_path(cr, x0, x1)
-            src(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]))
-            cr.fill_preserve()
-            src(cr, (P["LIT_EDGE"] if lit else P["PART_EDGE"]))
-            cr.set_line_width(1)
-            cr.stroke()
+            self.fill_path(cr, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]),
+                           P["LIT_EDGE"] if lit else P["PART_EDGE"])
             cr.restore()
         # body
-        self.rrect(cr, bx, by, width, bh, br, P["BODY"], P["BODY_EDGE"])
+        if layout.spread:
+            self.body_path(cr)
+            self.fill_path(cr, P["BODY"], P["BODY_EDGE"])
+        else:
+            paths = _shell_paths(bw, bh, br, layout.bottom_right, layout.grips)
+            self._panel(cr, paths, bx, by, P["BODY"], P["BODY_EDGE"])
         # screen with its black bezel
         sx, sy, sw, sh = layout.screen
         sw += self.extra_width
-        self.rect(cr, sx - 3, sy - 3, sw + 6, sh + 6, P["BEZEL"], P["BEZEL_EDGE"])
+        b = layout.bezel
+        self.rect(cr, sx - b, sy - b, sw + 2 * b, sh + 2 * b, P["BEZEL"], P["BEZEL_EDGE"])
         self.rect(cr, sx, sy, sw, sh, P["SCREEN"])
-        # power LED
-        x, y = layout.led
-        self.rect(cr, self.expanded_x(x), y, 2, 2, P["LED"])
+        self._draw_front_controls(cr, hat, sticks)
+
+    def _draw_front_controls(self, cr, hat, sticks):
+        import cairo
+
+        P = self.pal
+        layout = self.layout
+        hat_dir = HAT_DIRS.get(hat, "")
+        if layout.speaker:
+            self._draw_speaker(cr)
+        for x, y, w, h in layout.leds:
+            self.rect(cr, self.expanded_x(x), y, w, h, P["LED"])
         # D-pad (upper left): one plus shape, 2*A+1 px long and T px thick (both odd, so the
         # centre pixel is DPAD itself). Edge = the 1 px ring between the plus and the plus inset
         # by 1 px (even-odd), fill = the inset plus: no seam where the bars cross, and nothing is
         # painted twice (matters for the translucent light-theme style).
         cx, cy, A, h = layout.dpad
         T = 2 * h + 1
-        if layout.round_dpad:
-            self.circle(cr, cx, cy, A + 2, P["BODY_SHADE"], P["PART_EDGE"], odd=True)
+        if layout.dpad_well:
+            self.circle(cr, cx, cy, layout.dpad_well, P["BODY_SHADE"], P["PART_EDGE"], odd=True)
+        if layout.face_well:
+            self.circle(cr, *layout.face[:2], layout.face_well, P["BODY_SHADE"], P["PART_EDGE"], odd=True)
         cr.new_path()
         self.cross_path(cr, cx, cy, A, h)
         self.cross_path(cr, cx, cy, A - 1, h - 1)
@@ -402,6 +669,9 @@ class Painter:
         for i, ((x, y, radius), btn) in enumerate(self._sticks()):
             ax, ay = sticks[2 * i], sticks[2 * i + 1]
             x = self.expanded_x(x)
+            if layout.stick_surround:
+                r = layout.stick_surround
+                self.rrect(cr, x - r, y - r, r * 2, r * 2, 5, P["BODY_SHADE"], P["BODY_EDGE"])
             self.circle(cr, x, y, radius, P["BODY_SHADE"], P["PART_EDGE"])
             travel = round(radius * 6 / 19)
             ox, oy = round((ax - 128) / 128 * travel), round((ay - 128) / 128 * travel)
@@ -410,15 +680,13 @@ class Painter:
             self.circle(cr, x + ox, y + oy, round(radius * 12 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]),
                         P["LIT_EDGE"] if (lit or moved) else P["PART_EDGE"])
             self.circle(cr, x + ox, y + oy, round(radius * 8 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["CAP"]))
-        # Select / Start: small round buttons above the D-pad and the face buttons
-        for name, (x, y) in self.small_buttons():
-            lit = self.pressed(name)
-            self.circle(cr, self.expanded_x(x), y, 4, P["LIT"] if lit else self.idle_button_fill(name, P["PART"]),
-                        P["LIT_EDGE"] if lit else P["PART_EDGE"])
+        self._draw_small_buttons(cr)
 
     def hit_areas(self):
         """Button -> clickable rectangle on the canvas."""
         reach = self.layout.face[3] + 2
+        if not self.layout.spread:
+            reach = self.layout.face[2] // 2
         areas = {label.lower(): (x - reach, y - reach, x + reach + 1, y + reach + 1)
                  for label, (x, y) in self.face_centres()}
         if self.stick_clicks:
@@ -426,10 +694,20 @@ class Painter:
                 x = self.expanded_x(x)
                 reach = radius + 1
                 areas[name] = (x - reach, y - reach, x + reach, y + reach)
-        # Narrow shells put these two buttons closer together.
+        # Keep the central pair distinct even on the narrow shells.
+        reach = min(9, (self.layout.start[0] - self.layout.select[0] - 1) // 2)
         for name, (x, y) in self.small_buttons():
             x = self.expanded_x(x)
-            areas[name] = (x - 9, y - 7, x + 9, y + 7)
+            areas[name] = (x - reach, y - 7, x + reach, y + 7)
+        if self.layout.function:
+            x, y, radius, _ = self.layout.function
+            r = radius + 3
+            areas["f"] = (x - r, y - r, x + r, y + r)
+        for name, x, y in self.rear_buttons():
+            w, h = TAB_W // 2 + 1, TAB_H // 2 + 1
+            areas[name] = (x - w, y - h, x + w, y + h)
+        for name, (l, t, r, b) in self.bumpers():
+            areas[name] = (l, t - 7, r, b)
         by = self.layout.body[1]
         cap_up, tab_up = self.layout.shoulder_heights
         shoulders = self.shoulders()
@@ -450,12 +728,22 @@ class Painter:
                  for name, (x0, x1), _ in self.shoulders()}
         for name, _, (x0, x1) in self.shoulders():
             areas[name[0] + "2"] = (x0 - 1, y - tab_up - 1, x1 + 1, y + 3)
+        for name, x, y in self.rear_buttons():
+            w, h = TAB_W // 2, TAB_H // 2
+            areas[name] = (x - w, y - h, x + w + 1, y + h + 1)
+        areas.update(self.bumpers())
         for label, (x, y) in self.face_centres():
             r = self.layout.face[3]
             areas[label.lower()] = (x - r, y - r, x + r + 1, y + r + 1)
+        w, h, rise = self.layout.pill or (4, 4, 0)
+        # Only the original H uses even-sized Select and Start buttons.
+        odd = 0 if self.layout.spread else 1
         for name, (x, y) in self.small_buttons():
             x = self.expanded_x(x)
-            areas[name] = (x - 4, y - 4, x + 4, y + 4)
+            areas[name] = (x - w, y - h - rise, x + w + odd, y + h + rise + odd)
+        if self.layout.function:
+            x, y, r, _ = self.layout.function
+            areas["f"] = (x - r, y - r, x + r + 1, y + r + 1)
         if self.stick_clicks:
             for (x, y, radius), name in self._sticks():
                 x = self.expanded_x(x)

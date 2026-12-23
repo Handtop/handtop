@@ -492,6 +492,10 @@ class App(AdvancedMixin):
         if self.is_locked("desktop", button) or not self.cfg.app_settings:
             self.show_lock("desktop", button)              # says why (rescue mode: flashes that)
             return
+        # The pictured M/function button also edits F (tap) from More buttons.
+        warning = A.warning(button, self.sticks)
+        if warning and not self._confirm_more(button, warning):
+            return
 
         self.hh.hover = None                   # back on the picture, nothing stays lit
         self.action_from = origin
