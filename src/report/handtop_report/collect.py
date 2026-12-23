@@ -45,6 +45,10 @@ _LOGS = (
     ("session/waybar.log", "session", False),
     ("session/inputd.log", "handtop", True),
     ("session/kanshi.log", "handtop", False),
+    # Previous copies of the overwrite logs collected above.
+    ("labwc.log.old", "session", False),
+    ("session/waybar.log.old", "session", False),
+    ("session/kanshi.log.old", "handtop", False),
 )
 _WALL_STAMP = re.compile(r"(?:rg35xxh-waybar: |\[)?"
                          r"([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]{1,6})?)")
@@ -288,6 +292,8 @@ def _elapsed_time(line):
 
 
 def _file_events(name, source, appended, boot_time):
+    log_name = name.removesuffix(".old")
+    rotated = log_name != name
     try:
         home = Path.home().resolve()
         path = home / ".local" / "state" / name
@@ -295,7 +301,7 @@ def _file_events(name, source, appended, boot_time):
             return
         with _open_bytes(path) as file:
             meta = os.fstat(file.fileno())
-            if not stat.S_ISREG(meta.st_mode) or meta.st_mtime < boot_time:
+            if not stat.S_ISREG(meta.st_mode) or (not rotated and meta.st_mtime < boot_time):
                 return
             offset = max(0, meta.st_size - _TAIL_BYTES)
             file.seek(offset)
@@ -309,23 +315,24 @@ def _file_events(name, source, appended, boot_time):
     if offset:
         lines = lines[1:]
     lines = [line.removesuffix("\r") for line in lines[-_SCAN_LINES:]]
-    elapsed = [_elapsed_time(line) if name == "labwc.log" else None for line in lines]
+    elapsed = [_elapsed_time(line) if log_name == "labwc.log" else None for line in lines]
     end = next((stamp for stamp in reversed(elapsed) if stamp is not None), None)
+    group = Path(log_name).stem
     for line, delta in zip(lines, elapsed):
         stamp = _wall_time(line)
         if stamp is None:
             if appended:
                 continue
             stamp = meta.st_mtime if delta is None else meta.st_mtime - (end - delta)
-        if stamp < boot_time:
+        boot = -1 if stamp < boot_time else 0
+        if boot == -1 and not rotated:
             continue
         safe = redact_line(line)
         if safe is not None and len(safe) <= LIMITS["line"]:
             # Session logs have no priority; a line that says something failed counts as a warning.
             level = "warning" if _FILE_PROBLEM.search(safe) else "info"
-            group = Path(name).stem
             micro = round(stamp * 1_000_000)
-            yield micro, _event(source, safe, 0, micro, level, group)
+            yield micro, _event(source, safe, boot, micro, level, group)
 
 
 def _boot_events(boot):
@@ -365,14 +372,17 @@ def _deduplicated(events):
 
 def all_events() -> list[dict]:
     """Every safe line from the previous boot and this one, oldest first, repeats merged."""
-    previous = _boot_events(-1)
-    current = _boot_events(0)
+    boots = {-1: _boot_events(-1), 0: _boot_events(0)}
     boot_time = _boot_time()
     if boot_time is not None:
         for name, source, appended in _LOGS:
-            current.extend(_file_events(name, source, appended, boot_time))
-    current.sort(key=lambda row: row[0])
-    return [event for _, event in _deduplicated(previous) + _deduplicated(current)]
+            for stamp, event in _file_events(name, source, appended, boot_time):
+                boots[event["boot"]].append((stamp, event))
+    events = []
+    for rows in boots.values():
+        rows.sort(key=lambda row: row[0])
+        events.extend(event for _, event in _deduplicated(rows))
+    return events
 
 
 def select_events(events, limit=LIMITS["events"], budget=None) -> list[dict]:

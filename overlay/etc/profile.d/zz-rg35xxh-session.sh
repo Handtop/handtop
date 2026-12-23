@@ -24,7 +24,12 @@ if [ "$(tty)" = "/dev/tty1" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${RG_NO_
     # A theme's own pointer is installed in ~/.local/share/icons (Handtop-Theme-<id>): make sure
     # labwc (wlroots) and GTK (libwayland-cursor) both look there first.
     export XCURSOR_PATH="${XCURSOR_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/icons:$HOME/.icons:/usr/share/icons:/usr/share/pixmaps}"
-    exec labwc > "$HOME/.local/state/labwc.log" 2>&1
+    _rg_log="$HOME/.local/state/labwc.log"
+    # A failed-start retry keeps the previous session's log in .old.
+    if [ "$_rg_n" -eq 1 ] && [ -f "$_rg_log" ]; then
+      mv -fT -- "$_rg_log" "$_rg_log.old" || :
+    fi
+    exec labwc > "$_rg_log" 2>&1
   fi
   echo "labwc failed to start 3 times; see ~/.local/state/labwc.log (shell left on tty1)."
 fi

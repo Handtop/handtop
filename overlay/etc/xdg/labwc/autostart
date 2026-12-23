@@ -1,4 +1,5 @@
 # labwc session autostart (system default; a user file in ~/.config/labwc overrides it)
+# shellcheck shell=sh
 L="$HOME/.local/state/session"; mkdir -p "$L" "$HOME/.cache"
 # After a log-out, the helpers that are not Wayland clients (input daemon loop, battery icon
 # animation, Tailscale tray) outlive labwc: stop the previous session's whole process group
@@ -20,11 +21,19 @@ if [ -n "$OLD" ] && [ "$OLD" != "$ME" ] \
 fi
 echo "$ME" > "$R/rg35xxh-autostart.pgid"
 echo 0 > "$R/rg35xxh-session-starts"   # labwc is up: reset the failed-start counter (zz-rg35xxh-session.sh)
+# Rotate the logs the new helpers open with >. The >> logs already keep their history.
+for name in osd swaybg seasonal kanshi waybar battery mako lxpolkit nm-applet bluetooth tailscale-systray; do
+  log="$L/$name.log"
+  if [ -f "$log" ]; then
+    mv -fT -- "$log" "$log.old" || :
+  fi
+done
 # Screen off left on by the previous session (log-out or crash while the screen was off): its
 # low-power state is in /run and outlives the session, so this one would start with the
 # backlight off, CPU cores 1-3 offline and the audio off. The old session's helpers are gone by
 # now, so leave it before the input daemon starts (codebase audit 2026-10-30, M12).
 rm -f "$R/rg35xxh-screen-off"
+# shellcheck disable=SC2024  # the desktop user writes its own session log
 [ -e /run/rg35xxh-lowpower ] && sudo -n /usr/local/sbin/rg35xxh-lowpower off >>"$L/lowpower.log" 2>&1
 rg35xxh-battery-saver --apply   # saved Battery saver choice: CPU cap on, or a leftover cap lifted
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1

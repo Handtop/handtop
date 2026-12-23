@@ -36,8 +36,12 @@ Untick a line to leave it out; it is sent as `[REDACTED]`. **Leave all out** and
 **Include all** apply to the whole list.
 
 The sources are kernel warnings, warnings from system services and the sound services
-(PipeWire, WirePlumber), Handtop's own services, and the desktop session's logs. The
-desktop user reads the system journal as a member of `systemd-journal` (set by the
+(PipeWire, WirePlumber), Handtop's own services, and the desktop session's logs.
+Reporter also reads the previous session's `labwc.log.old`, `session/waybar.log.old`
+and `session/kanshi.log.old`. Lines dated before this boot appear under the previous
+boot. After logging out and back in, lines from the earlier session appear with the
+current boot. They share the same redaction, preview and size limits as the other logs.
+The desktop user reads the system journal as a member of `systemd-journal` (set by the
 image; an update adds it on older cards, from the next log-in).
 
 Every line is cleaned before you see it. Addresses (IP, MAC, Bluetooth), disk serial

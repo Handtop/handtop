@@ -98,7 +98,11 @@ Chosen over LXQt-on-labwc (heavier) and sfwbar (smaller community) for low RAM a
 - **No xdg-desktop-portal**: it delayed Waybar startup (portal activation timeouts) and is only needed for screen sharing/Flatpak; GTK apps use their own file dialogs.
 - Audio: speaker starts at 100 % on a fresh system (`/etc/wireplumber/wireplumber.conf.d/50-rg35xxh.conf`; WirePlumber default is 40 %); the codec DAC and Line Out are set to 100 % by `rg35xxh-hwinit`.
 - Memory: zram swap (50 % of RAM, zstd, priority 100; at shutdown only the swap is turned off and the module stays loaded, `zramswap.service.d/10-handtop.conf`) plus a 2 GB swap file `/swapfile` on the SD card (priority 10, created on first boot by `rg35xxh-swapfile`). Chromium flags in `/etc/chromium.d/50-rg35xxh`; uBlock Origin Lite and enhanced-h264ify (YouTube in H.264, so the VPU decodes it: [video-decode.md](video-decode.md)) force-installed by policy (`/etc/chromium/policies/managed/extensions.json`, downloaded on first launch). Both go in one file: Chromium does not merge a list policy that is set in two files of the same directory, so a second file would drop one of the two.
-- Component logs: `~/.local/state/session/*.log`, labwc: `~/.local/state/labwc.log`.
+- Component logs are in `~/.local/state/session/*.log` and labwc logs to
+  `~/.local/state/labwc.log`. At login, labwc and the helpers that start with a fresh log
+  move their prior log to `.log.old`, keeping one copy. A failed labwc start retried
+  by getty keeps that copy. Input, theme, low-power, low-battery and auto-sleep logs
+  continue to append across sessions.
 
 ## Core use
 

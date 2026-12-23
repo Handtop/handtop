@@ -199,6 +199,54 @@ class CollectorTests(unittest.TestCase):
                                                     "time": utc(8), "level": "info",
                                                     "group": "systemd-suspend"}])
 
+    def test_rotated_labwc_log_merges_with_previous_boot_journal(self):
+        self.responses["journal-1"] = [
+            _row("eth0: link is up", 30, wall=-20),
+            _row("eth0: link is down", 45, wall=-5),
+        ]
+        old = self.write_log("labwc.log", [
+            "00:00:02.000 [INFO] DSI-1 connected",
+            "00:00:07.000 [ERROR] DSI-1 failed to configure",
+        ], -10)
+        old.replace(old.with_suffix(".log.old"))
+        self.write_log("labwc.log", ["DSI-1 connected"], 2)
+
+        events = collect.recent_events()
+        self.assertEqual([(e["boot"], e["time"], e["group"], e["line"]) for e in events], [
+            (-1, utc(-20), "systemd", "eth0: link is up"),
+            (-1, utc(-15), "labwc", "DSI-1 connected"),
+            (-1, utc(-10), "labwc", "DSI-1 failed to configure"),
+            (-1, utc(-5), "systemd", "eth0: link is down"),
+            (0, utc(2), "labwc", "DSI-1 connected"),
+        ])
+        self.assertEqual(collect.recent_events(limit=1), [events[2]])
+
+    def test_rotated_logs_from_same_boot_use_line_times_and_redaction(self):
+        old = self.write_log("session/waybar.log", [
+            "[2026-12-03 10:00:05.000] [info] DSI-1 was removed",
+        ], 15)
+        old.replace(old.with_suffix(".log.old"))
+        self.write_log("session/waybar.log", ["DSI-1 connected"], 18)
+        self.write_log("session/kanshi.log.old", [
+            "cannot open '/home/river/monitors.conf': Permission denied",
+            "private text from the previous session",
+        ], 10)
+
+        self.assertEqual([(e["boot"], e["time"], e["source"], e["group"], e["line"])
+                          for e in collect.recent_events()], [
+            (0, utc(5), "session", "waybar", "DSI-1 was removed"),
+            (0, utc(10), "handtop", "kanshi", "cannot open <path>: Permission denied"),
+            (0, utc(18), "session", "waybar", "DSI-1 connected"),
+        ])
+
+    def test_other_backups_are_ignored(self):
+        for name in ("inputd", "osd", "swaybg", "seasonal", "battery", "mako", "lxpolkit",
+                     "nm-applet", "bluetooth", "tailscale-systray"):
+            self.write_log(f"session/{name}.log.old", [
+                "2026-12-03 10:00:05,000 INFO wlan0: IPv4 address 192.0.2.7 expired",
+            ], 7)
+        self.assertEqual(collect.recent_events(), [])
+
     def test_session_tail_drops_partial_record(self):
         partial = "private prefix of PM: suspend exit"
         safe = "Unable to open Wayland display"
@@ -211,6 +259,7 @@ class CollectorTests(unittest.TestCase):
         target = self.write_log("other.log", ["PM: suspend exit"], 7)
         try:
             (target.parent / "labwc.log").symlink_to(target)
+            (target.parent / "labwc.log.old").symlink_to(target)
         except OSError:
             self.skipTest("symlink creation is unavailable")
         self.assertEqual(collect.recent_events(), [])
