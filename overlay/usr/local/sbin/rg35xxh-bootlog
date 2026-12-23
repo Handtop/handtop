@@ -13,7 +13,11 @@ else
 fi
 out="$dir/boot-$(printf '%04d' "$n").txt"
 {
-  echo "== RG35XX H boot log #$n  $(date '+%Y-%m-%d %H:%M:%S %Z')  up $(cut -d' ' -f1 /proc/uptime)s"
+  echo "== Handtop boot log #$n  $(date '+%Y-%m-%d %H:%M:%S %Z')  up $(cut -d' ' -f1 /proc/uptime)s"
+  # The device tree names the board; /etc/handtop/model is the image's model, RAM type and build date.
+  echo "== device: $(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo unknown);" \
+       "image: $(paste -sd ' ' /etc/handtop/model 2>/dev/null || echo unknown)"
+  echo "== handtop: $(dpkg-query -W -f '${Version}' handtop 2>/dev/null || echo unknown)"
   echo "== kernel: $(uname -a)"
   echo; echo "== failed units"; systemctl --failed --no-legend --plain
   echo; echo "== network"; ip -brief addr; nmcli -t -f DEVICE,STATE,CONNECTION device 2>/dev/null; rfkill list 2>/dev/null

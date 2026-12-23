@@ -1,5 +1,5 @@
 [Unit]
-Description=RG35XX H hardware setup (governors, GPU clock, LEDs, rumble, audio codec)
+Description=Handheld hardware setup (governors, GPU clock, LEDs, rumble, audio codec)
 After=systemd-modules-load.service sound.target
 Before=display-manager.service
 

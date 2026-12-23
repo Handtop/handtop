@@ -65,6 +65,7 @@ handtop-core     /usr/local/lib/rg35xxh-controls/*
 handtop-core     /etc/systemd/system/rg35xxh-*
 handtop-core     /etc/systemd/system/handtop-*
 handtop-core     /etc/systemd/logind.conf.d/10-rg35xxh.conf
+handtop-core     /etc/systemd/system/zramswap.service.d/10-handtop.conf
 handtop-core     /etc/udev/rules.d/*rg35xxh*
 handtop-core     /etc/sudoers.d/rg35xxh-*
 handtop-core     /etc/polkit-1/rules.d/*
