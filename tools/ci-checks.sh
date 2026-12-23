@@ -76,6 +76,14 @@ python3 -m pytest -q -p no:cacheprovider src/bootsplash/tests || bad "pytest (sr
 # handtop-seasonal: skips itself without the Wayland development files (wayland-scanner, pkg-config)
 python3 -m pytest -q -p no:cacheprovider src/seasonal/tests || bad "pytest (src/seasonal)"
 
+# ---- app drawer: real GTK tile and viewport geometry under Xvfb
+if command -v xvfb-run >/dev/null && /usr/bin/python3 -c 'import gi, pytest; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
+  GDK_BACKEND=x11 GSETTINGS_BACKEND=memory xvfb-run -a /usr/bin/python3 -m pytest -q -p no:cacheprovider \
+    src/theme/tests/test_drawer.py -k last_row_fits || bad "pytest (drawer GTK layout)"
+else
+  echo "Xvfb or GTK 3 with pytest missing: drawer layout tests skipped"
+fi
+
 # ---- weekly upstream checks: local git history and govulncheck report fixtures
 step "upstream check tests"
 python3 -m pytest -q -p no:cacheprovider tools/tests/test_check_upstreams.py || bad "pytest (upstream checks)"

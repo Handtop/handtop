@@ -5,7 +5,11 @@ pgrep -x nwg-drawer >/dev/null && exec nwg-drawer -close
 # Style from the current theme (rendered by rg35xxh-theme; Handtop dark's until then).
 CSS="${XDG_STATE_HOME:-$HOME/.local/state}/rg35xxh/theme/nwg-drawer.css"
 [ -r "$CSS" ] || CSS=/etc/xdg/nwg-drawer/handtop-dark.css
-columns=$(timeout 6 python3 - "$CSS" <<'PY'
+# nwg-drawer only takes a file name inside ~/.config/nwg-drawer, so it is copied there.
+D="${XDG_CONFIG_HOME:-$HOME/.config}/nwg-drawer"; mkdir -p "$D"
+cmp -s "$CSS" "$D/handtop.css" || cp "$CSS" "$D/handtop.css"
+columns=$(python3 - "$D/handtop.css" <<'PY'
+import re
 import sys
 
 
@@ -13,57 +17,32 @@ def columns_for(width, css):
     # Keep the established grid at 640 px without opening a second Wayland connection.
     if width <= 640:
         return max(1, width // 144)
+    # The theme renderer puts the cell width budget on the second line of the CSS.
+    # Reading it alongside the style avoids using geometry from a different theme.
+    try:
+        with open(css, encoding="utf-8") as style:
+            style.readline(256)
+            header = style.readline(256)
+        match = re.fullmatch(r"/\* Handtop drawer cell width: ([1-9][0-9]{2}) px \*/\n", header)
+        if match and int(match[1]) >= 140:
+            return max(4, (width + 4) // (int(match[1]) + 4))
+    except (OSError, UnicodeError):
+        pass
     fallback = max(4, width // 160)
-    try:
-        import gi
-        gi.require_version("Gdk", "3.0")
-        gi.require_version("Gtk", "3.0")
-        from gi.repository import Gdk, Gio, GLib, Gtk
-    except (ImportError, ValueError):
-        return fallback
-    if not Gtk.init_check()[0]:
-        return fallback
-
-    # nwg-drawer uses equal-width cells. A long caption or extra theme padding can
-    # make its whole row wider than the output, even though the icons are only 56 px.
-    style = Gtk.CssProvider()
-    try:
-        style.load_from_path(css)
-    except GLib.Error:
-        return fallback
-    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style,
-                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    flow = Gtk.FlowBox(homogeneous=True, max_children_per_line=1, selection_mode=Gtk.SelectionMode.NONE)
-    icon = Gtk.Image()
-    icon.set_size_request(56, 56)
-    button = Gtk.Button(image=icon, image_position=Gtk.PositionType.TOP, always_show_image=True)
-    flow.add(button)
-    flow.show_all()
-
-    cell = 140
-    for app in Gio.AppInfo.get_all():
-        if isinstance(app, Gio.DesktopAppInfo) and app.get_nodisplay():
-            continue
-        name = app.get_name()
-        # Match the launcher's shortened captions.
-        button.set_label(name[:17] + "…" if len(name.encode("utf-8")) > 20 else name)
-        cell = max(cell, flow.get_preferred_width().minimum_width)
-    return max(4, (width + 4) // (cell + 4))
+    print(f"rg35xxh-drawer: no valid cell width in {css}; using {fallback} columns", file=sys.stderr)
+    return fallback
 
 
 sys.path.append("/usr/local/lib/handtop-profile")
 try:
     from handtop_profile.display import internal_size
 except ImportError:
-    print("rg35xxh-drawer: profile helper unavailable; using four columns", file=sys.stderr)
-    print(4)
-else:
-    width, _ = internal_size()
-    print(columns_for(width, sys.argv[1]))
+    sys.exit("rg35xxh-drawer: profile helper unavailable")
+width, _ = internal_size()
+print(columns_for(width, sys.argv[1]))
 PY
-) || columns=4
-# nwg-drawer only takes a file name inside ~/.config/nwg-drawer, so it is copied there.
-D="${XDG_CONFIG_HOME:-$HOME/.config}/nwg-drawer"; mkdir -p "$D"
-cmp -s "$CSS" "$D/handtop.css" || cp "$CSS" "$D/handtop.css"
+) || {
+    echo "rg35xxh-drawer: column selection failed; using 4 columns" >&2
+    columns=4
+}
 exec nwg-drawer -s handtop.css -c "$columns" -is 56 -spacing 4 -nofs -nocats -closebtn right -fm thunar -term foot -ovl

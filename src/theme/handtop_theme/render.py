@@ -37,7 +37,7 @@ class _RenderVersion:
     def __str__(self):
         # The session stamp also expires when the card moves to a different screen.
         width, height = screen_size()
-        return f"9/{width}x{height}"
+        return f"10/{width}x{height}"
 
 
 RENDER_VERSION = _RenderVersion()
@@ -185,7 +185,13 @@ button:focus {{ outline: {2 * t.borders}px solid {c('focus')}; outline-offset: -
 """ + _extra_css(t, "powermenu")
 
 
-def drawer_css(t):
+def drawer_css(t, width):
+    # Budget for the widest stock captions at 9 pt and the flow-box/button padding.
+    # Pixelify Sans takes more room. Glass adds 8 px of margin and 2 px of border;
+    # Pocket adds 8 px of margin and 4 px of border (from its GTK app stylesheet).
+    caption = 120 if t.fonts["ui"] == "Pixelify Sans" else 112
+    chrome = 28 + {"handtop-glass": 10, "handtop-pocket": 12}.get(t.id, 0)
+    cell = max(140, round(caption * t.fonts["scale"]) + chrome)
     c = lambda k: C.css(t.colors[f"drawer.{k}"])       # noqa: E731
     # GTK's light colour scheme draws a white shadow under text and icons, which smears on a
     # light drawer: light-based themes switch it off (as v0.3.9's light drawer did); dark ones
@@ -193,7 +199,8 @@ def drawer_css(t):
     light = t.base == "light"
     shadow = ";\n    text-shadow: none;\n    -gtk-icon-shadow: none" if light else ""
     shadow_note = ", without the GTK theme's text shadow" if light else ""
-    return f"""/* {HEADER.format(id=t.id)} App drawer (nwg-drawer). */
+    css = f"""/* {HEADER.format(id=t.id)} App drawer (nwg-drawer). */
+/* Handtop drawer cell width: {cell} px */
 window {{
     background-color: {c('bg')};
     color: {c('fg')}
@@ -240,6 +247,17 @@ button:hover {{
     font-size: {_fs(t, 16)}px
 }}
 """ + _extra_css(t, "drawer")
+    if t.id in ("handtop-glass", "handtop-pocket", "handtop-high-contrast") and 640 < width < 5 * cell + 16:
+        # Six rows need shorter tiles. Keep their horizontal spacing, borders and captions.
+        css += """
+flowboxchild > button {
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+"""
+    return css
 
 
 def foot_ini(t):
@@ -391,7 +409,7 @@ def render(theme, state_dir, ops=None, app_dirs=APP_DIRS):
         icons = os.path.join(final, "icons")
         files = {"theme.env": theme_env(theme, final, screen), "waybar.css": waybar_css(theme, icons),
                  "mako.conf": mako_conf(theme), "labwc/themerc": labwc_themerc(theme),
-                 "wlogout.css": wlogout_css(theme, icons, screen[0]), "nwg-drawer.css": drawer_css(theme),
+                 "wlogout.css": wlogout_css(theme, icons, screen[0]), "nwg-drawer.css": drawer_css(theme, screen[0]),
                  "foot.ini": foot_ini(theme), "gtk.css": gtk_css(theme)}
         with open(os.path.join(theme.path, S.THEME_FILE), "rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
