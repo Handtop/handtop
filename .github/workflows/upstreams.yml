@@ -1,4 +1,4 @@
-# Weekly: is anything we pin (build/upstreams.conf) behind its upstream?
+# Weekly checks for pin drift and known Go vulnerabilities in nwg-drawer.
 # Keeps one open issue, "Upstream drift", up to date, and closes it when everything
 # is current or waived. Details: docs/upstreams.md.
 name: Upstream drift
@@ -14,10 +14,43 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Check pins against upstream
+        with:
+          persist-credentials: false
+      - name: Install nwg-drawer scan dependencies
+        id: headers
+        continue-on-error: true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libgtk-layer-shell-dev libgirepository1.0-dev
+      - name: Scan the pinned nwg-drawer and Go
+        if: steps.headers.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          source build/config.sh
+          scan="$(mktemp -d "$RUNNER_TEMP/nwg-drawer.XXXXXX")"
+          archive="go$GO_VERSION.linux-amd64.tar.gz"
+          curl -fsSL --retry 2 --max-time 120 "https://go.dev/dl/$archive" -o "$scan/$archive"
+          printf '%s  %s\n' "$GO_SHA256_AMD64" "$scan/$archive" | sha256sum -c -
+          tar -xzf "$scan/$archive" -C "$scan"
+          export PATH="$scan/go/bin:$PATH" GOBIN="$scan/bin" GOTOOLCHAIN=local GOTELEMETRY=off CGO_ENABLED=1
+          export GOFLAGS=-trimpath
+          go version
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+          mkdir "$scan/nwg-drawer"
+          curl -fsSL --retry 2 --max-time 60 \
+            "https://codeload.github.com/nwg-piotr/nwg-drawer/tar.gz/refs/tags/$NWG_DRAWER_VERSION" \
+            | tar -xz -C "$scan/nwg-drawer" --strip-components=1
+          cd "$scan/nwg-drawer"
+          "$GOBIN/govulncheck" -json ./... > "$scan/findings.json"
+          mv "$scan/findings.json" "$RUNNER_TEMP/nwg-drawer-govulncheck.json"
+      - name: Report pin drift and Go findings
         id: check
         run: |
-          if python3 tools/check-upstreams.py --report report.md; then
+          if python3 tools/check-upstreams.py --report report.md \
+              --govulncheck-json "$RUNNER_TEMP/nwg-drawer-govulncheck.json"; then
             echo "drift=false" >> "$GITHUB_OUTPUT"
           else
             echo "drift=true" >> "$GITHUB_OUTPUT"

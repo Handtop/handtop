@@ -76,6 +76,10 @@ python3 -m pytest -q -p no:cacheprovider src/bootsplash/tests || bad "pytest (sr
 # handtop-seasonal: skips itself without the Wayland development files (wayland-scanner, pkg-config)
 python3 -m pytest -q -p no:cacheprovider src/seasonal/tests || bad "pytest (src/seasonal)"
 
+# ---- weekly upstream checks: local git history and govulncheck report fixtures
+step "upstream check tests"
+python3 -m pytest -q -p no:cacheprovider tools/tests/test_check_upstreams.py || bad "pytest (upstream checks)"
+
 # ---- release notes: validate the fixtures and mock publication
 step "release notes tests"
 python3 -m unittest discover -s tools/release-notes || bad "unittest (release notes)"

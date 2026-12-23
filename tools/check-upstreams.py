@@ -4,7 +4,7 @@
 Usage: tools/check-upstreams.py [--report FILE]
 
 Prints a Markdown report (and writes it to FILE). Exit status: 0 = every piece is
-current or waived, 1 = something is behind or a check failed, 2 = bad usage or a
+current or waived, 1 = drift, a Go finding or a failed check, 2 = bad usage or a
 broken upstreams.conf. Needs only Python 3, git and network access: no root, no
 build, no hardware. Run weekly by .github/workflows/upstreams.yml; see
 docs/upstreams.md.
@@ -187,7 +187,14 @@ def check_git_path(args, cvars, section):
     one folder of a busy repo (a patch series), where git-head would always show "behind".
     Fetches the branch's history without file contents (LibreELEC.tv: ~50 MB, a few seconds)."""
     url, branch, path, var = args
+    files = section.get("files", "").split()
     ours = pin_value(var, cvars)
+    if files:
+        paths = [f":(top,literal){path.rstrip('/')}/{name}" for name in files]
+        scope = f"the {len(files)} tracked files under {path}"
+    else:
+        paths = [path]
+        scope = path
     with tempfile.TemporaryDirectory(prefix="upstream-") as repo:
         git(repo, "init", "-q", "--bare")
         git(repo, "fetch", "-q", "--filter=blob:none", url, f"refs/heads/{branch}", timeout=TIMEOUT * 10)
@@ -199,11 +206,20 @@ def check_git_path(args, cvars, section):
         if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", pin, head]).returncode != 0:
             return short(ours), short(head), True, f"pinned commit is no longer part of {branch}"
         total = int(git(repo, "rev-list", "--count", f"{pin}..{head}"))
-        touching = git(repo, "rev-list", f"{pin}..{head}", "--", path).split()
+        # Full history visits both sides of a merge. Its combined diff lists
+        # paths changed relative to every parent, so a merge that carries an
+        # existing patch forward from one parent contributes no patch change.
+        log = git(repo, "log", "--full-history", "--topo-order", "--diff-merges=combined",
+                  "--no-renames", "--format=%x00%H", "--name-only", f"{pin}..{head}", "--", *paths)
+        touching = []
+        for entry in log.split("\0")[1:]:
+            commit, _, changed_paths = entry.partition("\n")
+            if changed_paths.strip("\n"):
+                touching.append(commit)
     if not touching:
-        return short(ours), short(ours), False, f"{total} commits on {branch} since the pin, none touch {path}"
+        return short(ours), short(ours), False, f"{total} commits on {branch} since the pin, none touch {scope}"
     return (short(ours), short(touching[0]), True,
-            f"{len(touching)} of {total} commits on {branch} since the pin touch {path}")
+            f"{len(touching)} of {total} commits on {branch} since the pin touch {scope}")
 
 
 def check_git_tags(args, cvars, section):
@@ -310,16 +326,54 @@ def run(conf, cvars):
     return rows
 
 
+def govulncheck_rows(path, cvars):
+    """Group govulncheck's streaming JSON findings by advisory and module."""
+    drawer = f"{pin_value('NWG_DRAWER_VERSION', cvars)} / Go {pin_value('GO_VERSION', cvars)}"
+    try:
+        with open(path, encoding="utf-8") as stream:
+            pending = stream.read().lstrip()
+        decoder = json.JSONDecoder()
+        config, end = decoder.raw_decode(pending)
+        config = config["config"]
+        if config["scan_mode"] != "source" or config["scan_level"] != "symbol":
+            raise ValueError("expected a source scan at symbol level")
+        if config["go_version"] != f"go{cvars['GO_VERSION']}":
+            raise ValueError(f"scan used {config['go_version']}, expected go{cvars['GO_VERSION']}")
+        pending = pending[end:].lstrip()
+        found = {}
+        while pending:
+            message, end = decoder.raw_decode(pending)
+            pending = pending[end:].lstrip()
+            if "finding" in message:
+                finding = message["finding"]
+                frame = finding["trace"][0]
+                key = (finding["osv"], frame["module"], frame.get("version", ""), finding.get("fixed_version", ""))
+                found[key] = found.get(key, False) or bool(frame.get("function"))
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        print(f"nwg-drawer govulncheck: {e}", file=sys.stderr)
+        return [("nwg-drawer (Go scan)", drawer, "?", "check failed", "See the weekly check log for details.")]
+
+    if not found:
+        return [("nwg-drawer (Go scan)", drawer, "-", "ok", "No Go vulnerability findings.")]
+    rows = []
+    for (advisory, module, version, fixed), reachable in sorted(found.items()):
+        reachability = "reachable symbol" if reachable else "no reachable symbol found"
+        rows.append((f"nwg-drawer / {module}", version or "-", fixed or "-", "finding",
+                     f"[{advisory}](https://pkg.go.dev/vuln/{advisory}), {reachability}."))
+    return rows
+
+
 def report(rows):
     today = datetime.date.today().isoformat()
-    bad = [r for r in rows if r[3] in ("behind", "check failed")]
+    attention = {"behind", "check failed", "finding"}
+    bad = [r for r in rows if r[3] in attention]
     out = [f"# Upstream drift report ({today})", ""]
     out.append(f"**{len(bad)} to look at.**" if bad else "**Everything pinned is current or waived.**")
     out += ["", "Pins and how to update or waive them: `build/upstreams.conf`, `docs/upstreams.md`.", "",
             "| Piece | Pinned | Upstream | Status | Notes |", "|---|---|---|---|---|"]
-    order = {"check failed": 0, "behind": 1, "waived": 2, "ok": 3, "follows": 4, "untracked": 5}
+    order = {"check failed": 0, "finding": 1, "behind": 2, "waived": 3, "ok": 4, "follows": 5, "untracked": 6}
     for r in sorted(rows, key=lambda r: order.get(r[3], 9)):
-        status = {"behind": "**behind**", "check failed": "**check failed**"}.get(r[3], r[3])
+        status = f"**{r[3]}**" if r[3] in attention else r[3]
         cells = [r[0], f"`{r[1]}`" if r[1] not in "-?" else r[1], f"`{r[2]}`" if r[2] not in "-?" else r[2],
                  status, r[4].replace("|", "\\|")]
         out.append("| " + " | ".join(cells) + " |")
@@ -329,11 +383,16 @@ def report(rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--report", help="also write the Markdown report to this file")
+    ap.add_argument("--govulncheck-json", help="also report a completed nwg-drawer source scan")
     a = ap.parse_args()
     conf = configparser.ConfigParser(interpolation=None)
     if not conf.read(CONF):
         sys.exit(f"cannot read {CONF}")
-    text, bad = report(run(conf, config_vars()))
+    cvars = config_vars()
+    rows = run(conf, cvars)
+    if a.govulncheck_json:
+        rows.extend(govulncheck_rows(a.govulncheck_json, cvars))
+    text, bad = report(rows)
     print(text, end="")
     if a.report:
         with open(a.report, "w") as f:
