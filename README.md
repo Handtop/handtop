@@ -7,6 +7,21 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#other-handhelds-test-required">Other handhelds</a> ·
+  <a href="#updates">Updates</a> ·
+  <a href="#external-display">External display</a> ·
+  <a href="#external-controller-bluetooth-usb-cable-or-switch">External Controller</a> ·
+  <a href="#good-to-know">Good to know</a> ·
+  <a href="#build-it-yourself">Build it yourself</a> ·
+  <a href="#repository-layout">Repository layout</a> ·
+  <a href="#disclaimer">Disclaimer</a> ·
+  <a href="#credits-and-license">Credits and license</a>
+</p>
+
 A full Debian desktop for **Anbernic handhelds**: the RG35XX H, and from v0.6.0 the RG35XX SP,
 RG40XX V and RG CubeXX as **"Test required"** ([help us test](#other-handhelds-test-required)).
 It turns the handheld into a pocket Linux computer: SSH, Moonlight remote desktop, Tailscale, a web browser, a terminal,
