@@ -28,7 +28,7 @@ It turns the handheld into a pocket Linux computer: SSH, Moonlight remote deskto
 an external monitor over mini HDMI, and everything else Debian's arm64 archive offers.
 
 <p align="center">
-  <img src="media/handheld.webp" width="560" alt="RG35XX H running Handtop: Firefox on the labwc desktop with the Waybar taskbar">
+  <img src="media/handheld.webp" width="560" alt="RG35XX H running Handtop: the labwc desktop with the Waybar taskbar, snow falling and piling up on it">
 </p>
 
 - **Hardware layer:** kernel, U-Boot, device trees and firmware from [ROCKNIX](https://github.com/ROCKNIX/distribution) `20261001` (kernel 7.2)
@@ -107,7 +107,7 @@ Details: [docs/flashing.md](docs/flashing.md).
 
 ## Other handhelds (Test required)
 
-Handtop now builds an image for other handhelds with the same chip (H700): the **RG35XX SP**,
+Handtop builds an image for other handhelds with the same chip (H700): the **RG35XX SP**,
 **RG40XX V** and **RG CubeXX**. They come from the same code as the RG35XX H release, set up for each
 model from public sources. The SP and RG40XX V have their first test reports; each needs more
 confirmation to become supported ([the rules](ports/README.md#what-the-statuses-mean)), and the CubeXX still needs its first tester. If you have one,
@@ -153,11 +153,11 @@ There is no HDMI audio.
 
 ## External Controller (Bluetooth, USB cable or Switch)
 
-Use the handheld as a game controller for your PC or phone: **Apps → External Controller**. **Bluetooth**: pair **"Handtop (Xbox)"** from the other device (first time only; it reconnects by itself afterwards). The taskbar's input-mode icon turns blue with rainbow stripes while it is on; press Select + Start + L1 + R1 to stop. Unlike gamepad mode, apps on the handheld don't see the controls. The handheld's screen shows the connection, a live view of the controls and the battery while it is on. It shows up as an Xbox Wireless Controller (Xbox-only games work, game vibration on the handheld; after updating from v0.2.0, remove and re-pair it on the PC once); while it is on, classic-Bluetooth accessories connected to the handheld pause. Details: [docs/apps/external-controller.md](docs/apps/external-controller.md).
+Use the handheld as a game controller for your PC or phone: **Apps → External Controller**. **Bluetooth**: pair **"Handtop (Xbox)"** from the other device (first time only; it reconnects by itself afterwards). The taskbar's input-mode icon turns blue with rainbow stripes while it is on; press Select + Start + L1 + R1 to stop. Unlike gamepad mode, apps on the handheld don't see the controls. The handheld's screen shows the connection, a live view of the controls and the battery while it is on. It shows up as an Xbox Wireless Controller (Xbox-only games work, game vibration on the handheld); while it is on, classic-Bluetooth accessories connected to the handheld pause. Details: [docs/apps/external-controller.md](docs/apps/external-controller.md).
 
-**USB cable**: connect the handheld's right USB-C port (OTG2/DC) to a PC and pick USB cable: Xbox. It shows up as a wired Xbox 360 controller (works with Xbox-only games, game vibration on the handheld), and the handheld charges meanwhile. One connection (Bluetooth or cable) at a time.
+**USB cable**: connect the handheld's right USB-C port (OTG2/DC; the only USB-C port on the other models) to a PC and pick USB cable: Xbox. It shows up as a wired Xbox 360 controller (works with Xbox-only games, game vibration on the handheld), and the handheld charges meanwhile. One connection (Bluetooth or cable) at a time.
 
-**USB cable: Switch**: the handheld becomes a wired Nintendo Switch controller (it poses as HORI's licensed wired pad, so no setup on the Switch). Connect the right USB-C port to a USB-A port of the Switch dock with an A-to-C cable, or, without the dock, through a USB-C OTG adapter. The printed A/B/X/Y match the Switch's. **F = Home** (hold for quick settings), **F + Select = Capture**. No vibration (the pad type has none). Tested on a PC with Ryujinx (rebind A/B/X/Y once there), not on a real Switch yet: reports welcome.
+**USB cable: Switch**: the handheld becomes a wired Nintendo Switch controller (it poses as HORI's licensed wired pad, so no setup on the Switch). Connect the right USB-C port (the only one on the other models) to a USB-A port of the Switch dock with an A-to-C cable, or, without the dock, through a USB-C OTG adapter. The printed A/B/X/Y match the Switch's. **F = Home** (hold for quick settings), **F + Select = Capture**. No vibration (the pad type has none). Tested on a PC with Ryujinx (rebind A/B/X/Y once there), not on a real Switch yet: reports welcome.
 
 **Bluetooth: Switch** (experimental): the handheld pairs with a Switch as a Pro Controller (Controllers → Change Grip/Order the first time), with vibration and the same F = Home / F + Select = Capture. Bluetooth devices connected to the handheld disconnect while it is on (the app asks first). Tested with a PC (Ryujinx), not on a real Switch yet.
 
@@ -167,10 +167,10 @@ Use the handheld as a game controller for your PC or phone: **Apps → External 
 
 ## Good to know
 
-- The device has 1 GB RAM; for heavy websites and video, Moonlight to a PC works best.
-- Hardware video decoding (H.264/HEVC) is used by Moonlight; other players decode on the CPU.
+- Every model has 1 GB of RAM; for heavy websites, Moonlight to a PC works best.
+- Videos, Moonlight and Chromium decode on the video engine (in Chromium, YouTube plays in H.264 through enhanced-h264ify); AV1 always decodes on the CPU.
 - For streaming, 5 GHz Wi-Fi gives the smoothest result.
-- Bluetooth devices pair from the tray (Blueman). USB keyboards, mice and hubs go in the **left** USB-C port (the host port); the right one is for charging and the External Controller cable modes. A hub drawing a lot of power, or one waiting for a USB-C power-delivery handshake, may not start.
+- Bluetooth devices pair from the tray (Blueman). On the RG35XX H, USB keyboards, mice and hubs go in the **left** USB-C port (the host port); the right one is for charging and the External Controller cable modes. The other models have one USB-C port for all of these; it doesn't charge while a keyboard or hub is plugged in. A hub drawing a lot of power, or one waiting for a USB-C power-delivery handshake, may not start.
 - If a stick drifts, Apps → **Re-center sticks** recalibrates it.
 - Sleep uses about 5–6 % battery per hour.
 
@@ -180,17 +180,20 @@ See [docs/building.md](docs/building.md). In short, on a Debian/Ubuntu host:
 
 ```sh
 sudo bash build/build-rootfs.sh
-sudo bash build/10-image.sh        # → work/out/handtop-<date>-<version>.img.xz
+sudo bash build/10-image.sh        # → work/out/handtop-<date>-<version>-<model>[-DDR3].img.xz
 ```
 
 ## Repository layout
 
-- `build/` — numbered build scripts, package lists, kernel patch and device-tree overlay
+- `build/` — numbered build scripts, package lists, kernel patches and device-tree overlay
 - `overlay/` — files copied into the root filesystem
-- `src/inputd/` — input daemon and on-screen keyboard (Python), with unit tests
-- `src/theme/` — the theme system and Theme app (Python), the built-in themes and tests
+- `src/` — Handtop's own programs: the input daemon and on-screen keyboard, Controls, the theme system, Update, Reporter, the media apps and the rest, with their tests
+- `ports/` — each model's profile, the sources behind it and its test status
 - `boot-files/` — files placed on the FAT boot partition
-- `tools/` — test helpers (QEMU boot test, headless desktop screenshots, Wi-Fi import test) and the generators of the built-in themes
+- `assets/` — the sample videos, music and pictures on new images
+- `relay/`, `apt-worker/` — the Reporter's relay and the package archive's front end (Cloudflare Workers)
+- `tests/`, `tools/` — host tests, device and release test helpers, and the generators of the built-in themes and icons
+- `media/` — the pictures in this README and the release images
 - `docs/` — how everything works and why
 
 ## Disclaimer
