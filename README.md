@@ -33,6 +33,7 @@ https://github.com/user-attachments/assets/5b9c8174-7347-4bde-bfd1-8e235b3e2d23
 
 ## Features
 
+- **Your handheld in Controls** (new in v0.6.5): the RG35XX SP, RG40XX V and RG CubeXX each have their own drawing in Controls and on the External Controller screen, with the back buttons as tabs ([docs/apps/controls.md](docs/apps/controls.md)), plus smaller updates listed in the [release notes](https://github.com/Handtop/handtop/releases/tag/v0.6.5)
 - **C and C++ compilers** (new in v0.6.4): `gcc`, `g++` and `make` work in the Terminal, with the C and C++ libraries ([docs/questions.md](docs/questions.md)), plus smaller updates listed in the [release notes](https://github.com/Handtop/handtop/releases/tag/v0.6.4)
 - **Doom and things to try** (new in v0.6.2): Apps → Doom with two free Freedoom games; Downloads, Pictures, Videos and Music folders, with sample videos, music and pictures on new images ([docs/apps/doom.md](docs/apps/doom.md))
 - **Date & time** (new in v0.6.1): Apps → Date & time sets the timezone (by region and city, or search) and a 12- or 24-hour clock; `TIMEZONE=` in `wifi.txt` sets it before the first boot ([docs/apps/datetime.md](docs/apps/datetime.md))
