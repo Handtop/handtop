@@ -36,7 +36,7 @@ sudo bash build/10-image.sh         # build all images for the platform in work/
 | `07b`–`07j` | The OSD and snow (C), the boot screen, the theme system, the media apps, the Update app, the profile reader, the Reporter, Date & time, Doom (each runs its component's tests first) |
 | `08-input.sh` / `09-services.sh` | Input daemon, system services |
 | `09b-packages.sh` | Handtop's own files become its eight packages (`build/pkg/`; full list in [services/update-internals.md](services/update-internals.md#packages-archive-and-releases)): `handtop-core`, `handtop-desktop`, `handtop-video` (VA driver), `handtop-profiles`, `handtop-keyring`, the kernel modules `handtop-modules-h700-<kernel>`, and the metapackages `handtop-platform-h700` and `handtop`. The version is `RELEASE_VERSION` when HEAD carries the tag `v$RELEASE_VERSION`, otherwise `RELEASE_VERSION+<date>.g<hash>`; `HANDTOP_RELEASE=1` makes a missing tag an error. The packages are installed back into the rootfs unchanged so dpkg owns them; packages kept in `work/pkg/` for the apt repository ([apt-repository.md](apt-repository.md)) |
-| `10-image.sh` | Build `root.ext4` once, then copy it and write the model and RAM identity for each selected image. Build a boot partition from each model’s profile, assemble the images and compress and checksum them |
+| `10-image.sh` | Build `root.ext4` once, then copy it and write the model and RAM identity for each selected image. Build a boot partition per model and RAM type, assemble the images and compress and checksum them |
 
 Shared settings such as user name and timezone are in `build/config.sh`. The selected
 platform file in `build/platforms/` supplies the ROCKNIX version, toolchain, CMA size and boot layout.
@@ -70,6 +70,12 @@ sudo env MODELS=rg40xx-v RAM_TYPES=DDR4 bash build/10-image.sh
 The shared rootfs is prepared for first boot, with an empty machine ID, fresh home and no SSH host
 keys. Each ext4 copy gets its own `/etc/handtop/model`. The boot partition contains
 `dtb-<variant>.img` for each panel in the model profile and starts with its default as `dtb.img`.
+On H700 the DDR3 image needs [ROCKNIX’s RAM overlay](https://github.com/ROCKNIX/distribution/commit/2e825afd0c4cae8591bd181d42996c54205b81f3)
+as well as the DDR3 SPL. Without it Linux requests 1.10 V for `vdd-dram` instead of 1.20 V.
+The builder merges it alongside the video overlay into **each** panel variant. Sharing a boot
+partition or patching only `dtb.img` would lose the setting on a different RAM type or a panel
+switch. DDR4 keeps the video overlay alone. The original `dtb-rocknix.img` is an unmodified
+reference, without either overlay. This boot change requires a new image for the matching RAM type.
 Models with a `boot.check` carry `panel.txt`; `rg35xxh-panel` picks the variant from the profile's check, and
 `panel.txt` overrides it. See [Screen panel check](services/panel.md).
 

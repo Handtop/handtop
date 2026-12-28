@@ -1,5 +1,9 @@
 # Handtop changelog
 
+## Unreleased
+
+- **DDR3 images** now use ROCKNIX’s memory supply setting for DDR3 on every panel variant. DDR4 images are unchanged. This requires a new [image](docs/building.md).
+
 ## v0.6.5
 Controls draws every handheld, the Update offer and release notes read better, and the Reporter can include your previous session's logs.
 

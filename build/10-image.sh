@@ -150,7 +150,14 @@ dtc -q -@ -I dts -O dtb -o "$P/video-engine.dtbo" "$VIDEO_ENGINE_OVERLAY"
 PARTUUID_ROOT="$(printf '%08x' "$DISK_ID")-02"
 
 build_boot_partition() {
-  local model="$1" bootdir="$P/boot" default variants variant dtb boot_keys
+  local model="$1" ram="$2" bootdir="$P/boot" default variants variant dtb boot_keys overlay
+  local overlays=("$P/video-engine.dtbo")
+  # Merge before selecting the default so a panel switch keeps the RAM settings.
+  overlay="$(ram_overlay_name "$ram")"
+  if [ -n "$overlay" ]; then
+    [ -s "$ROCKNIX_EX/boot/overlays/$overlay" ] || die "missing $ram overlay $overlay; run 02-extract-rocknix.sh first"
+    overlays+=("$ROCKNIX_EX/boot/overlays/$overlay")
+  fi
   default="$(profile_get "$model" boot.default)"
   variants="$(profile_get "$model" boot.variants)"
 
@@ -161,7 +168,7 @@ build_boot_partition() {
   while IFS= read -r variant; do
     dtb="$(profile_get "$model" "boot.variants.$variant.dtb")"
     cp "$ROCKNIX_EX/boot/device_trees/$dtb" "$bootdir/device_trees/"
-    fdtoverlay -i "$bootdir/device_trees/$dtb" -o "$bootdir/dtb-$variant.img" "$P/video-engine.dtbo"
+    fdtoverlay -i "$bootdir/device_trees/$dtb" -o "$bootdir/dtb-$variant.img" "${overlays[@]}"
     if [ "$variant" = "$default" ]; then
       cp "$bootdir/device_trees/$dtb" "$bootdir/dtb-rocknix.img"
     fi
@@ -237,13 +244,9 @@ S
   mv -T "$image.xz.sha256" "$OUT/$name.xz.sha256"
 }
 
-previous_model=
 for target in "${targets[@]}"; do
   read -r model ram <<< "$target"
-  if [ "$model" != "$previous_model" ]; then
-    build_boot_partition "$model"
-    previous_model="$model"
-  fi
+  build_boot_partition "$model" "$ram"
   assemble_image "$model" "$ram"
 done
 ls -la "$OUT"

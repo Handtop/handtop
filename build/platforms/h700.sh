@@ -11,6 +11,14 @@ ROCKNIX_URL="$ROCKNIX_RELEASE_URL/$ROCKNIX_IMAGE"
 ROCKNIX_QUIRKS_PATH="usr/lib/autostart/quirks/platforms/H700"
 
 bootloader_name() { printf 'H700_%s_u-boot-sunxi-with-spl.bin\n' "$1"; }
+# ROCKNIX selects this overlay in extlinux on LPDDR3 boards only.
+ram_overlay_name() {
+  case "$1" in
+    DDR3) echo sun50i-h700-anbernic-rg35xx-2024-ddr3.dtbo ;;
+    DDR4) : ;;
+    *) die "unknown H700 RAM type: $1" ;;
+  esac
+}
 BOOTLOADER_OFFSET_KIB=8
 VIDEO_ENGINE_OVERLAY="$TOP/build/dts/rg35xxh-video-engine.dtso"
 
