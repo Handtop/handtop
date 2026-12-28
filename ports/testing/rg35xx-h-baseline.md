@@ -9,6 +9,7 @@ The reference is the previous release: everything below worked there.
 - [ ] `tools/ci-checks.sh` passes ([docs/ci.md](../../docs/ci.md)).
 - [ ] **Image diff:** the RG35XX H image built with the change has the same files, modes and contents as the previous release's, except files the change meant to touch: `tools/image-diff.py <old> <new> --allow ports/testing/rg35xx-h-allow.txt --package-updates` ([allow list](rg35xx-h-allow.txt)). Every other difference is explained in the PR.
 - [ ] Boot partition: `dtb.img` = `dtb-regular.img`, `dtb-rev6.img` and `dtb-rocknix.img` present, `extlinux.conf` unchanged, `panel.txt` / `wifi.txt` / input rescue file unchanged.
+- [ ] Build both RAM types together. In each of `dtb-regular.img` and `dtb-rev6.img`, check both `regulator-{min,max}-microvolt` properties at the path from `fdtget -t s FILE /__symbols__ reg_dcdc3` with `fdtget -t u`. Expect 1200000 on DDR3 and 1100000 on DDR4. Both must keep `/soc/video-codec@1c0e000`.
 - [ ] Headless screenshots (`tools/headless-test.sh`, `tools/waybar-test.sh`, `tools/osk-test.sh`) at 640×480 match the reference in every built-in theme ([docs/themes.md](../../docs/themes.md)).
 
 ## On the device (DDR4; DDR3 when boot, bootloader or memory is touched)

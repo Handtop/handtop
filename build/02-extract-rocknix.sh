@@ -1,6 +1,6 @@
 #!/bin/bash
 # Extract the platform hardware layer once. ROCKNIX H700 20261001 ships both SPLs in
-# SYSTEM:/usr/share/bootloader. Use the other image to verify its kernel and raw SPL.
+# SYSTEM:/usr/share/bootloader. Take the RAM overlay from its own image and check both SPLs.
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 lock_work
@@ -62,6 +62,10 @@ for ram in "${ROCKNIX_RAM_TYPES[@]}"; do
     echo "ROCKNIX $ram KERNEL matches $primary."
   fi
 
+  overlay="$(ram_overlay_name "$ram")"
+  if [ -n "$overlay" ]; then
+    mcopy -o -i "$FAT" "::/overlays/$overlay" "$STAGE/boot/overlays/"
+  fi
   loader="$STAGE/bootloader/$(bootloader_name "$ram")"
   [ -s "$loader" ] || die "$ram bootloader is empty"
   cmp -s -n "$(stat -c %s "$loader")" -i "0:$((BOOTLOADER_OFFSET_KIB * 1024))" "$loader" "$RAW" \
