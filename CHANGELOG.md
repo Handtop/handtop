@@ -1,5 +1,9 @@
 # Handtop changelog
 
+## Unreleased
+
+- **For builders:** `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). Its output stays off for now.
+
 ## v0.6.5
 Controls draws every handheld, the Update offer and release notes read better, and the Reporter can include your previous session's logs.
 

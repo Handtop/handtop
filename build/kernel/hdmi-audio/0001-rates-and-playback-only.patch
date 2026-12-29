@@ -1,0 +1,44 @@
+HDMI audio on the H700 with ROCKNIX's unchanged kernel
+
+- Clock rates: the driver's author pairs it with a clock driver patch (MiniMyth2's 2415). That
+  code is built into the kernel, so ask for half the rate here instead, as ROCKNIX's own copy of
+  this driver did (0203, disabled since its 6.19 kernel). Without it, sound plays too slowly.
+- No capture side: the card otherwise lists a microphone that fails to open (-22 in the log).
+
+--- a/snd_sunxi_ahub.c
++++ b/snd_sunxi_ahub.c
+@@ -101,7 +101,7 @@
+ 		//	return -EINVAL;
+ 		//}
+ 
+-		if (clk_set_rate(clk_info->clk_pll, freq_in)) {
++		if (clk_set_rate(clk_info->clk_pll, freq_in / 2)) {
+ 			SND_LOG_ERR(HLOG, "freq : %u pllx4 clk unsupport\n", freq_in);
+ 			return -EINVAL;
+ 		}
+@@ -110,12 +110,12 @@
+ 		//	SND_LOG_ERR(HLOG, "set parent of clk_module to pll failed\n");
+ 		//	return -EINVAL;
+ 		//}
+-		if (clk_set_rate(clk_info->clk_pll, freq_in)) {
++		if (clk_set_rate(clk_info->clk_pll, freq_in / 2)) {
+ 			SND_LOG_ERR(HLOG, "freq : %u pll clk unsupport\n", freq_in);
+ 			return -EINVAL;
+ 		}
+ 	}
+-	if (clk_set_rate(clk_info->clk_module, freq_out / 2)) {
++	if (clk_set_rate(clk_info->clk_module, freq_out / 4)) {
+ 		SND_LOG_ERR(HLOG, "freq : %u module clk unsupport\n", freq_out);
+ 		return -EINVAL;
+ 	}
+--- a/snd_sunxi_mach.c
++++ b/snd_sunxi_mach.c
+@@ -327,6 +327,8 @@
+ 
+ 	dai_link->ops = &simple_ops;
+ 	dai_link->init = asoc_simple_dai_init;
++	/* Handtop: HDMI only plays; without this the card offers a microphone that can't open */
++	dai_link->playback_only = 1;
+ 
+ 	SND_LOG_DEBUG(HLOG, "name   : %s\n", dai_link->stream_name);
+ 	SND_LOG_DEBUG(HLOG, "format : %x\n", dai_link->dai_fmt);

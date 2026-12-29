@@ -35,6 +35,9 @@ KTOOLCHAIN_URL="https://developer.arm.com/-/media/Files/downloads/gnu/${KTOOLCHA
 # from. The patches are in this repo, so the build never fetches it; it only tells the weekly
 # upstream check (git-path, build/upstreams.conf) where to look for newer changes.
 LIBREELEC_CEDRUS_COMMIT="43711f2a265bc688675498fceaa91b3cfdf17c09"
+# HDMI audio driver in build/kernel/hdmi-audio/: the MiniMyth2 commit it was copied from. Like the
+# above, only for the weekly upstream check.
+HDMI_AUDIO_COMMIT="e2af88f4becaaf4152c9416b8b0febaf9a034d11"
 # Gamepad / motor driver rebuilt with our fix (06d-joypad.sh): the rocknix-joypad version ROCKNIX
 # $ROCKNIX_VERSION ships (its package.mk: PKG_VERSION / PKG_SHA256)
 JOYPAD_COMMIT="d02ed13aae08113f6f9e0e9d699cb29bb3450fa2"

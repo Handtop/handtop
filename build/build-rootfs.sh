@@ -16,6 +16,7 @@ bash ./06b-cedrus.sh
 bash ./06c-ffs-xinput.sh
 bash ./06d-joypad.sh
 bash ./06e-uhid.sh
+bash ./06f-hdmi-audio.sh
 bash ./07-desktop.sh
 bash ./07b-osd.sh
 bash ./07c-bootsplash.sh
