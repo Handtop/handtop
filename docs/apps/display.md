@@ -40,6 +40,25 @@ Found 2026-11-06 on a 1920×1200 monitor: the Display app listed nothing above a
 - **Notifications** (`makoctl reload` after each layout change): mako 1.10 keeps a toast on the screen it opened on. When that screen went away (the resolution "Keep" toast opens while only the handheld is on, then the picker closes and the handheld goes off), the toast stayed frozen on the monitor at the handheld's top-right corner (x = 632, so it looked like the left side), long after it expired, and new notifications never showed. Reproduced 2026-11-06 on the Hansung; `makoctl reload` cleared it and new toasts showed top-right on the monitor.
 - **One toast after the picker closes** shows the applied layout and mode when you chose a layout or kept a setting. A rotated monitor also shows the applied angle, for example “Extend · 1920x1080 @ 60 Hz · rotated 90°”. The toast waits 2.5 s for HDMI to sync and stays visible for 5 s.
 - **Log** entries in `~/.local/state/session/display.log` include each layout change, whether the picker is open and each output's state, current mode, transform and mode list summary. Test and fallback read-backs are logged too. The log is kept across sessions and trimmed past 256 KB.
+- **A display that drops with the power** (the charger pulled or plugged in, or the handheld waking up) comes back without the picker and without a toast. See below.
 - **Monitor unplugged**: a toast says the picture is back on the handheld screen ([../services/device-notify.md](../services/device-notify.md#monitor-unplugged)).
 - **Taskbar**: Waybar runs under `rg35xxh-waybar`, which restarts it if it exits ([desktop.md](../desktop.md#shell-components-waybar--nwg-drawer--wlogout)).
 
+## A display that drops for a moment
+
+HDMI loses its 5 V when the charger is pulled and the whole port while the handheld sleeps. Some TVs then drop off and come back within a second or two. Opening the picker each time took the picture away for five more seconds. A quick replug by hand must still open it: it is a shortcut to the Display app. So the cause decides, not the length of the gap.
+
+`rg35xxh-display connected` sets the saved layout up again at once, with no picker, when all of this is true:
+- it is the display that was in use in this session (make, model and serial);
+- the charger was plugged in or out, or the handheld woke up, less than 5 s before the display left, or less than 10 s before it connected again if kanshi never saw it leave;
+- it was back within 10 s.
+
+"Monitor disconnected" then waits up to 4 s and only shows if the display stays away. Everything else opens the picker as before: a replug, another display, docking with charger and display together, a display that takes longer.
+
+The times come from two files in `/run`, in seconds since boot with sleep included: `rg35xxh-charger-changed`, written by `rg35xxh-device-notify` at every change of the charger, and `handtop-resumed`, written by `/usr/lib/systemd/system-sleep/handtop-resumed` before the session runs again. The display in use is noted in `$XDG_RUNTIME_DIR/rg35xxh-last-display.json`. A missing or unreadable file means "no such event", so the picker opens. The log says `same display back after the charger` (or `sleep`).
+
+**Exception:** replugging the same display by hand within a few seconds of pulling the charger or waking the handheld doesn't open the picker; the app does.
+
+Tested 2026-12-29 on an RG35XX H (DDR4) with a Samsung 4K TV that drops both ways: back in about a second after pulling the charger and after a sleep, with no picker; replugging opened the picker. On a Changhong 4K TV, which doesn't drop, nothing changes.
+
+**Lost while the picker is open.** The picker closes when its display goes away. If the display is back within 5 s and kanshi doesn't report it (its profile never changed) or did while the picker was still closing, the app handles it as a new connection. Before, the display was left at its own default mode with no layout, wallpaper or pointer speed.

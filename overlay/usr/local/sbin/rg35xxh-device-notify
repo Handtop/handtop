@@ -40,6 +40,9 @@ as_user() {
 if [ "$cmd" = charger ]; then
   PS=/sys/class/power_supply
   state=/run/rg35xxh-charger
+  # When it changed (seconds since boot, sleep included): rg35xxh-display uses it to tell a display
+  # that drops with the charger from a replug.
+  cut -d' ' -f1 /proc/uptime > /run/rg35xxh-charger-changed
   # Plugging in can bounce online 0/1 for a moment; read it twice, 0.5 s apart.
   a=$(cat "$PS/axp20x-usb/online" 2>/dev/null) || exit 0
   sleep 0.5

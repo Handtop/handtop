@@ -21,7 +21,7 @@ Plugging in a monitor has no toast: the Display picker opening is the feedback. 
 - **No driver:** when none of its interfaces has a driver bound, the toast adds "No driver for it in Handtop." (for example a Wi-Fi dongle whose chip ROCKNIX's kernel has no module for).
 - **Hubs:** one toast per device, as chosen: a hub with a keyboard and a mouse shows three. Unplugging the hub shows one per device too.
 - **Removal:** what was shown is recorded at add in `/run/rg35xxh-usb/<name>`, since the device's strings are gone once it is. A device back within 1 s (a cable that bounces) counts as not removed. Devices present at boot are recorded too (before the desktop, so no toast), so pulling them out later still says which one went.
-- **Charger:** `axp20x-usb` `online`, read twice 0.5 s apart (still changing: the next event decides). The last state is in `/run/rg35xxh-charger` with the toast's ID; the first reading after boot (udev's `add`) is only recorded. Only sysfs is read; nothing is written to the power chip. The low-battery countdown has its own "Charging · Shutdown cancelled" toast; both can show.
+- **Charger:** `axp20x-usb` `online`, read twice 0.5 s apart (still changing: the next event decides). The last state is in `/run/rg35xxh-charger` with the toast's ID; the first reading after boot (udev's `add`) is only recorded. Every change is also noted in `/run/rg35xxh-charger-changed` (seconds since boot) for the Display app ([display.md](../apps/display.md#a-display-that-drops-for-a-moment)). Only sysfs is read; nothing is written to the power chip. The low-battery countdown has its own "Charging · Shutdown cancelled" toast; both can show.
 
 ## Fully charged
 
@@ -33,7 +33,7 @@ In `rg35xxh-bluetooth --watch`, which already follows BlueZ's signals for the ta
 
 ## Monitor unplugged
 
-`rg35xxh-display connected` (kanshi, docked profile) leaves `$XDG_RUNTIME_DIR/rg35xxh-docked` holding labwc's PID; `rg35xxh-display apply` from the handheld-only profile clears it and, if it was from this session, shows the toast 0.5 s after the layout change ([../apps/display.md](../apps/display.md)). A flag left from an earlier session (logged out while docked) does not count.
+`rg35xxh-display connected` (kanshi, docked profile) leaves `$XDG_RUNTIME_DIR/rg35xxh-docked` holding labwc's PID; `rg35xxh-display apply` from the handheld-only profile clears it and, if it was from this session, shows the toast 0.5 s after the layout change ([../apps/display.md](../apps/display.md)). A flag left from an earlier session (logged out while docked) does not count. A display that drops with the charger or in sleep and is back within 4 s gets no toast.
 
 ## Testing
 

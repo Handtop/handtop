@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **HDMI: the picture comes back by itself.** When a display drops for a moment because you pulled the charger or the handheld woke up, Handtop puts the picture back as it was, without opening the Display app. Plugging a display in yourself still opens it. More in the [Display guide](docs/apps/display.md)
+- **Fixes:** a display that dropped and returned while the Display app was open could stay without a layout, wallpaper and the right pointer speed.
 - **For builders:** `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). Its output stays off for now.
 
 ## v0.6.5

@@ -27,7 +27,8 @@ display = load_app("rg35xxh-display")
 
 @pytest.fixture(autouse=True)
 def display_files(monkeypatch, tmp_path):
-    for name in ("MODES_FILE", "MIRROR_STATE", "POINTER_LAYOUT", "PICKER_FLAG", "PICKER_PID", "OSK_FLAG", "LOG"):
+    for name in ("MODES_FILE", "MIRROR_STATE", "POINTER_LAYOUT", "PICKER_FLAG", "PICKER_PID", "OSK_FLAG", "LOG",
+                 "LAST_DISPLAY", "DOCKED_FLAG"):
         monkeypatch.setattr(display, name, str(tmp_path / name))
     monkeypatch.setenv("LABWC_PID", "test-session")
 
@@ -615,3 +616,139 @@ def test_test_button_keep_does_not_close(monkeypatch):
     display.test_mode(st)                                          # Test, not Apply
     assert not display.finish_after_test(st, display.end_test(st, True), finished.append)
     assert not finished and display.pending(st) == (None, None)
+
+
+# ---- a display that drops with the charger or in sleep comes back without the picker
+@pytest.fixture
+def hotplug(monkeypatch, tmp_path):
+    """The kanshi hooks with a fake clock, power events and display."""
+    box = SimpleNamespace(now=1000.0, outs={}, applied=[], pickers=[], toasts=[], picker=None, tmp=tmp_path)
+    box.event = lambda name: (tmp_path / name).write_text(f"{box.now:.2f}\n")
+    box.plug = lambda serial="01": box.outs.update({"HDMI-A-1": monitor(1920, 1080) | {"serial": serial}})
+    box.unplug = lambda: box.outs.pop("HDMI-A-1", None)
+    box.run = lambda *args: display.main(["rg35xxh-display", *args])
+    monkeypatch.setattr(display, "POWER_EVENTS", (("the charger", str(tmp_path / "charger")),
+                                                  ("sleep", str(tmp_path / "resumed"))))
+    monkeypatch.setattr(display, "boot_time", lambda: box.now)
+    monkeypatch.setattr(display.time, "monotonic", lambda: box.now)
+    monkeypatch.setattr(display.time, "sleep", lambda s: setattr(box, "now", box.now + s))
+    monkeypatch.setattr(display, "outputs", lambda timeout=5: dict(box.outs))
+    monkeypatch.setattr(display, "apply", lambda osk=None, why="apply", **kw: box.applied.append(why))
+    monkeypatch.setattr(display, "picker_running", lambda: box.picker)
+    monkeypatch.setattr(display, "notify_later", lambda text, **kw: box.toasts.append(text))
+    monkeypatch.setattr(display.subprocess, "Popen", lambda args, **kw: box.pickers.append(args[1:]))
+    box.outs[display.INTERNAL] = handheld()
+    box.plug()
+    box.run("connected")
+    assert box.pickers == [["pick", "--auto"]] and box.applied == []
+    box.pickers.clear()
+    box.now += 100
+    return box
+
+
+@pytest.mark.parametrize("event,why", [("charger", "the charger"), ("resumed", "sleep")])
+def test_short_drop_after_a_power_event_is_silent(hotplug, event, why):
+    hotplug.event(event)                      # so short that kanshi reports no handheld-only layout
+    hotplug.now += 1.5
+    hotplug.run("connected")
+    assert hotplug.pickers == [] and hotplug.applied == [f"same display back after {why}"]
+
+
+@pytest.mark.parametrize("event", ["charger", "resumed"])
+def test_drop_seen_by_kanshi_is_silent_too(hotplug, monkeypatch, event):
+    hotplug.event(event)
+    hotplug.now += 1
+    hotplug.unplug()
+    monkeypatch.setattr(display, "refresh_wallpaper", hotplug.plug)   # back during the layout change
+    monkeypatch.setattr(display, "apply", lambda osk=None, why="apply", **kw: (
+        hotplug.applied.append(why), display.refresh_wallpaper()))
+    hotplug.run("apply")
+    hotplug.run("connected")
+    assert hotplug.pickers == [] and hotplug.toasts == []
+    assert [a.split(" ")[0] for a in hotplug.applied] == ["kanshi:", "same"]
+    assert display.last_display()["gone"] is None
+
+
+def test_replug_opens_the_picker_however_quick(hotplug):
+    hotplug.now += 0.3
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1 and hotplug.applied == []
+
+
+def test_replug_seen_by_kanshi_opens_the_picker_and_says_disconnected(hotplug):
+    hotplug.unplug()
+    hotplug.run("apply")
+    assert len(hotplug.toasts) == 1
+    hotplug.plug()
+    hotplug.now += 1
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+def test_docking_with_charger_and_display_opens_the_picker(hotplug):
+    hotplug.unplug()
+    hotplug.run("apply")
+    hotplug.now += 3600
+    hotplug.event("charger")
+    hotplug.now += 1
+    hotplug.plug()
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+def test_another_display_after_a_power_event_opens_the_picker(hotplug):
+    hotplug.event("charger")
+    hotplug.plug(serial="02")
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+def test_display_that_stays_away_gets_its_toast_and_later_the_picker(hotplug):
+    hotplug.event("charger")
+    hotplug.unplug()
+    hotplug.run("apply")
+    assert len(hotplug.toasts) == 1            # after waiting for it
+    hotplug.now += 30
+    hotplug.plug()
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+@pytest.mark.parametrize("content", ["", "soon\n", "99999999.00\n", "nan\n"])
+def test_unreadable_or_future_power_event_counts_as_none(hotplug, content):
+    (hotplug.tmp / "charger").write_text(content)
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+def test_note_from_an_earlier_session_is_ignored(hotplug, monkeypatch):
+    monkeypatch.setenv("LABWC_PID", "next-session")
+    hotplug.event("charger")
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1
+
+
+def test_display_lost_while_the_picker_is_open_is_set_up_when_it_returns(hotplug):
+    display.after_lost_display(hotplug.now)    # back, and kanshi said nothing
+    assert len(hotplug.pickers) == 1
+
+
+def test_display_lost_while_the_picker_is_open_is_left_to_kanshi_if_it_reports(hotplug):
+    lost = hotplug.now
+    hotplug.now += 0.5
+    hotplug.run("connected")
+    display.after_lost_display(lost)
+    assert len(hotplug.pickers) == 1           # kanshi's, not a second one
+
+
+def test_display_lost_for_good_is_left_alone(hotplug):
+    hotplug.unplug()
+    display.after_lost_display(hotplug.now)
+    assert hotplug.pickers == [] and hotplug.applied == []
+
+
+def test_open_picker_is_not_disturbed(hotplug):
+    hotplug.picker = 123
+    hotplug.event("charger")
+    hotplug.run("connected")
+    assert hotplug.pickers == [] and hotplug.applied == []

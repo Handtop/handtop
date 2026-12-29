@@ -22,6 +22,7 @@ in_chroot "update-desktop-database /usr/local/share/applications"
 in_chroot "update-desktop-database /usr/share/applications"
 # Executables in the overlay
 chmod 755 "$ROOTFS"/usr/local/sbin/* "$ROOTFS"/usr/local/bin/* 2>/dev/null || true
+chmod 755 "$ROOTFS"/usr/lib/systemd/system-sleep/handtop-resumed
 chmod 0440 "$ROOTFS"/etc/sudoers.d/rg35xxh-* 2>/dev/null || true
 
 # Hostname

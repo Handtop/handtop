@@ -4,7 +4,9 @@
   rg35xxh-display                             open the Display app (same as "pick")
   rg35xxh-display pick                        the layout picker, on the handheld's screen
   rg35xxh-display connected                   kanshi, on HDMI connect: open the picker with a 5 s
-                                              countdown (restarted by any input); then the saved mode
+                                              countdown (restarted by any input); then the saved mode.
+                                              No picker if the display in use only dropped because the
+                                              charger was plugged in or out, or the handheld slept
   rg35xxh-display set monitor|extend|mirror   choose and apply a mode (remembered)
   rg35xxh-display apply                       re-apply the saved mode (kanshi, handheld only: after a
                                               monitor was unplugged, also a "Monitor disconnected" toast)
@@ -84,6 +86,12 @@ PICKER_PID = os.path.join(RUN, "rg35xxh-display-picker.pid")
 POINTER_LAYOUT = os.path.join(RUN, "rg35xxh-pointer-layout")   # for the input daemon's pointer speed
 MODES_FILE = os.path.join(CONF, "display-modes.json")
 MIRROR_STATE = os.path.join(RUN, "rg35xxh-display-mirror.json")
+LAST_DISPLAY = os.path.join(RUN, "rg35xxh-last-display.json")  # the display in use, and why it went
+# Written by root when the charger was plugged in or out (rg35xxh-device-notify) and when the
+# handheld woke up (system-sleep/handtop-resumed): seconds since boot, sleep included.
+POWER_EVENTS = (("the charger", "/run/rg35xxh-charger-changed"), ("sleep", "/run/handtop-resumed"))
+DROP_WINDOW = 5.0                                              # s after such an event a display may drop
+RETURN_WINDOW = 10.0                                           # s it then has to come back
 LOG = os.path.join(os.path.expanduser("~/.local/state/session"), "display.log")
 LOG_MAX = 256 * 1024
 CONFIRM = 15.0                                                 # s before a tested mode switches back
@@ -414,6 +422,95 @@ def was_docked():
     except OSError:
         return False
     return pid == os.environ.get("LABWC_PID", "")
+
+
+def boot_time():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def power_event(within):
+    """What happened to the power in the last `within` seconds: "the charger", "sleep" or None."""
+    for name, path in POWER_EVENTS:
+        try:
+            with open(path) as f:
+                age = boot_time() - float(f.read())
+        except (OSError, ValueError):
+            continue
+        if 0 <= age <= within:
+            return name
+    return None
+
+
+def last_display():
+    """The display used in this session ({} if none)."""
+    last = read_json_dict(LAST_DISPLAY)
+    return last if last.get("session") == os.environ.get("LABWC_PID", "") else {}
+
+
+def write_last_display(**fields):
+    try:
+        atomic_json(LAST_DISPLAY, {"session": os.environ.get("LABWC_PID", ""), **fields})
+    except OSError as e:
+        log(f"  could not note the display in use: {e}")
+
+
+def display_gone():
+    """Note that the display left. Returns why, if a change of power explains it."""
+    last = last_display()
+    if last.get("key") and last.get("gone") is None:
+        cause = power_event(DROP_WINDOW)
+        write_last_display(key=last["key"], seen=last.get("seen"), gone=boot_time(), cause=cause)
+        return cause
+    return None
+
+
+def returning(ext):
+    """Why this display dropped, if it is the one in use coming straight back after a change of
+    power; None for anything else (a replug, another display): those open the picker."""
+    last = last_display()
+    if not ext or last.get("key") != monitor_key(ext):
+        return None
+    gone = last.get("gone")
+    if gone is None:                              # so short that kanshi only saw it connect again
+        return power_event(RETURN_WINDOW)
+    return last.get("cause") if isinstance(gone, (int, float)) and boot_time() - gone <= RETURN_WINDOW else None
+
+
+def back_within(seconds):
+    """Wait for a display to be there again."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        if external(outputs(timeout=2)):
+            return True
+    return False
+
+
+def connected():
+    """kanshi: a display was connected."""
+    outs = outputs()
+    ext = external(outs)
+    log(f"kanshi: monitor connected | {summary(outs)}")
+    set_docked()
+    if picker_running():
+        return
+    cause = returning(ext)
+    if ext:
+        write_last_display(key=monitor_key(ext), seen=boot_time(), gone=None, cause=None)
+    if cause:
+        apply(why=f"same display back after {cause}")
+        return
+    subprocess.Popen([sys.argv[0], "pick", "--auto"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def after_lost_display(since):
+    """The display went away while the picker was open. If it is back at once, kanshi may say nothing
+    (its profile never changed) or have spoken while the picker was closing; set it up here then."""
+    if back_within(5):
+        time.sleep(1)                             # kanshi's own call first
+        if (last_display().get("seen") or 0) < since and external(outputs()) and not picker_running():
+            connected()
 
 
 def refresh_wallpaper():
@@ -1201,10 +1298,13 @@ def picker(auto):
         try:
             if os.path.exists(PICKER_FLAG):
                 os.unlink(PICKER_FLAG)
-            return run_picker(auto)
+            lost = run_picker(auto)
         finally:
             if os.path.exists(PICKER_FLAG):
                 os.unlink(PICKER_FLAG)
+    if lost:                                      # only now: the lock above is free again
+        after_lost_display(lost)
+    return 0
 
 
 def run_picker(auto):
@@ -1226,7 +1326,7 @@ def run_picker(auto):
           "remaining": COUNTDOWN if (auto and docked) else None, "deadline": time.monotonic() + COUNTDOWN,
           "res_sel": None, "rate_sel": None, "confirm": None, "_t": []}
     moved = {"origin": None}
-    done = {"v": False}
+    done = {"v": False, "lost": None}
     loop = GLib.MainLoop()
 
     win = Gtk.Window()
@@ -1454,6 +1554,8 @@ def run_picker(auto):
             if outs and not matching_monitor(outs, ext):
                 st["confirm"] = None              # unplug or replacement: skip rolling back the test
                 log(f"picker monitor changed | {summary(outs)}")
+                if external(outs) is None:
+                    done["lost"] = boot_time()
                 finish(reapply=external(outs) is not None)
                 return False
             if c and not verified_monitor(outs, ext, c["spec"], c["transform"]):
@@ -1475,7 +1577,7 @@ def run_picker(auto):
     GLib.timeout_add(100, tick)
     win.show_all()
     loop.run()
-    return 0
+    return done["lost"]
 
 
 def preview(path, docked, m, confirm=False, select=None, rotation=None):
@@ -1524,15 +1626,15 @@ def main(argv):
             notify(NAMES[argv[2]] + " (applies when a display is connected)")
     elif cmd == "apply":
         handheld = external(outputs()) is None
+        # Before the layout change, which takes long enough for the display to be back already.
+        cause = display_gone() if handheld else None
+        docked = handheld and was_docked()
         apply(why="kanshi: handheld only" if handheld else "apply")
-        if handheld and was_docked():
+        # No toast for a display that drops with the charger or in sleep and is back at once.
+        if docked and not (cause and back_within(4)):
             notify_later("Monitor disconnected  ·  back to the handheld screen", delay=0.5, ms=4000)
     elif cmd == "connected":                      # kanshi: HDMI connected
-        log(f"kanshi: monitor connected | {summary(outputs())}")
-        set_docked()
-        if not picker_running():
-            subprocess.Popen([sys.argv[0], "pick", "--auto"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        connected()
     elif cmd == "pick":
         return picker("--auto" in argv)
     elif cmd == "osk" and len(argv) > 2 and argv[2] in ("on", "off"):
