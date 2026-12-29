@@ -48,6 +48,24 @@ Since 2026-10-26 blueman's applet and tray no longer run all the time (they took
   plugin-list`: `!StatusIcon`, plus `!ShowConnected` and `!StatusNotifierItem`, which would load
   it again), so opening Bluetooth Manager does not add a second Bluetooth icon.
 
+## Bluetooth headset microphones
+
+A Bluetooth headset has two modes and uses one at a time: music (A2DP, stereo, no microphone) and call (HFP, one channel, phone quality, with the microphone). An app only has to start recording: WirePlumber switches the headset to call mode, and back about 2 s after the app stops. This is WirePlumber's default (`bluetooth.autoswitch-to-headset-profile`), the way other desktops do it. The cost: whatever plays meanwhile sounds like a phone call.
+
+Two things were missing (0.6.5 and earlier):
+- **RFCOMM** in the kernel, over which call mode is negotiated ([kernel.md](kernel.md#rfcommko-added)).
+- **Something to send.** On the RG35XX H the microphone delivers nothing usable unless the handheld is sending sound to the headset too, and an app that only records sends none. `52-handtop-headset.conf` keeps the headset's output running while it is in call mode, so silence goes out when nothing plays. In music mode nothing changes.
+
+Tested 2026-12-29 on an RG35XX H (DDR4) with a QCY C1 and AirPods Pro, module loaded by hand:
+
+| Recording | QCY C1 | AirPods Pro |
+|---|---|---|
+| Nothing sent, CVSD or mSBC | silence, noise or short bursts | silence |
+| Silence sent, CVSD or mSBC | voice | voice |
+| With the rule, an app that only records | voice (mSBC, chosen by itself), then back to music mode | the same |
+
+Beeps after going back to music mode were heard four times out of four in the QCY. A tester got the same module working on an RG CubeXX with a JBL headset ([#78](https://github.com/Handtop/handtop/issues/78)).
+
 ## Session start and log out
 
 Auto-login on tty1 starts labwc (`/etc/profile.d/zz-rg35xxh-session.sh`); **Log out** ends labwc, getty logs in again and a fresh session starts. labwc runs `/etc/xdg/labwc/autostart` in its own process group. Wayland clients (Waybar, applets, …) end with labwc, but the helpers that are not (input daemon loop, battery icon animation, Tailscale tray) would outlive it: so each autostart first stops the previous session's process group (its id is kept in `$XDG_RUNTIME_DIR/rg35xxh-autostart.pgid`; `SIGTERM`, then it **waits until the group is gone**, up to 5 s, then `SIGKILL`) and only then starts the new helpers, and resets the failed-start counter that `zz-rg35xxh-session.sh` uses (3 failed starts in a row leave a shell on tty1). It also leaves Screen off if the previous session ended in it ([apps/power-menu.md](apps/power-menu.md)). Found 2026-10-26: after a log-out the taskbar showed two Tailscale icons and two input daemons were running. The first fix stopped the old group without waiting, and the next log-out froze the whole handheld: the old input daemon died while the new one was taking over the gamepad and vibration motor. The wait, and the input daemon's clean exit and single-instance lock, are what prevent this; see [services/input-daemon.md](services/input-daemon.md#stopping-restarting-one-instance) before changing either. As labwc exits, `/etc/xdg/labwc/shutdown` stops Debian's `thunar.service` (Thunar's D-Bus daemon), which would otherwise fail when the display goes away.

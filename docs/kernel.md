@@ -2,7 +2,7 @@
 
 Handtop takes its whole hardware layer from ROCKNIX (release `ROCKNIX_VERSION`, set per platform in `build/platforms/h700.sh` and read through `build/config.sh`, currently **20261001**, H700, DDR4 or DDR3): U-Boot, the kernel image (`KERNEL`, Linux 7.2.0 with its built-in initramfs), the device trees, every kernel module and the firmware files. `build/02-extract-rocknix.sh` extracts them from ROCKNIX's release image (SHA-256 pinned) and `build/06-hardware.sh` copies the modules and firmware unchanged.
 
-This page lists **every** place where Handtop differs at kernel level: the boot command line, the device tree, and eight kernel modules (six added, one new, one replaced). Anything not listed here is ROCKNIX's file, byte for byte. Keep this list complete: a change to the kernel, a module, the device tree or the boot command line goes here in the same PR.
+This page lists **every** place where Handtop differs at kernel level: the boot command line, the device tree, and nine kernel modules (seven added, one new, one replaced). Anything not listed here is ROCKNIX's file, byte for byte. Keep this list complete: a change to the kernel, a module, the device tree or the boot command line goes here in the same PR.
 
 All modules are built against an exact rebuild of ROCKNIX's kernel tree (`build/06b-cedrus.sh`: linux 7.2 + ROCKNIX's patches at the release tag + ROCKNIX's own `.config` read out of `KERNEL`, built with GCC 15 like ROCKNIX), and each build step checks that every symbol version a module imports matches ROCKNIX's modules, and that `vermagic` matches. The kernel image itself is never rebuilt.
 
@@ -23,6 +23,7 @@ Rejected for now: building our own GCC 16 cross compiler (a toolchain to build, 
 | `v4l2-vp9.ko` | Not built | **Added**: the kernel's VP9 helper library, which the VP9 support in Cedrus needs | VP9 decoding | `build/06b-cedrus.sh`, installed under `kernel/drivers/media/v4l2-core/` |
 | `usb_f_fs_xinput.ko` | Doesn't exist | **New**: generated copy of FunctionFS that accepts vendor class descriptors | Wired Xbox 360 controller mode | `build/06c-ffs-xinput.sh` |
 | `uhid.ko` | Not built (`# CONFIG_UHID is not set`) | **Added**: the kernel's own uhid driver, unchanged | Bluetooth LE keyboards, mice and gamepads (HID over GATT) | `build/06e-uhid.sh` |
+| `rfcomm.ko` | Not built (`# CONFIG_BT_RFCOMM is not set`) | **Added**: the kernel's own RFCOMM socket layer, unchanged | Microphones of Bluetooth headsets (HFP/HSP) | `build/06g-rfcomm.sh` |
 | `snd_soc_sunxi_ahub_dam.ko`, `snd_soc_sunxi_ahub.ko`, `snd_soc_sunxi_machine.ko` | Disabled since its 6.19 kernel (the device tree still has the hardware) | **Added**: Allwinner's audio hub driver as MiniMyth2 maintains it + 1 local patch | HDMI sound | `build/06f-hdmi-audio.sh`, `build/kernel/hdmi-audio/` |
 | `rocknix-singleadc-joypad.ko` | ROCKNIX's build of rocknix-joypad `d02ed13` | **Replaced**: same source + a locking fix in the rumble path | A change of vibration strength could freeze the whole handheld | `build/06d-joypad.sh`, `build/kernel/rocknix-joypad/` |
 | U-Boot, `KERNEL`, all other modules, firmware | ROCKNIX's | Unchanged | | `build/02-extract-rocknix.sh`, `build/06-hardware.sh` |
@@ -62,6 +63,12 @@ BlueZ hands Bluetooth LE input devices (HID over GATT, "HoG": most current Bluet
 
 Tested 2026-10-28 (DDR4): a Bluetooth LE mouse works, as a mouse and its keyboard part; before, it connected but did nothing. After a restart, `/dev/uhid` existed, the module was loaded on demand and the paired mouse reconnected by itself.
 
+### `rfcomm.ko` (added)
+
+A Bluetooth headset's microphone only works in its call mode (HFP/HSP), and that mode is negotiated over RFCOMM. ROCKNIX's kernel is built without it, so headsets offered only music mode (A2DP) and bluetoothd logged `Unable to connect Hands-Free Voice gateway: socket(STREAM, RFCOMM): Protocol not supported (93)`.
+
+`06g-rfcomm.sh` builds the kernel's own `core.c` and `sock.c` from `net/bluetooth/rfcomm/`, unchanged, out of tree. The serial port layer (`CONFIG_BT_RFCOMM_TTY`) is left out: BlueZ and PipeWire use sockets. It stops if ROCKNIX's RFCOMM setting changes. Installed as `extra/rfcomm.ko`; the first RFCOMM socket loads it (`bt-proto-3`). The sound itself goes over SCO, which ROCKNIX's kernel already has. How the microphone is used: [desktop.md](desktop.md#bluetooth-headset-microphones).
+
 ### `snd_soc_sunxi_ahub_dam.ko`, `snd_soc_sunxi_ahub.ko`, `snd_soc_sunxi_machine.ko` (added, HDMI sound)
 
 On the H616 and H700, HDMI sound goes through the audio hub, for which the mainline kernel has no driver. ROCKNIX carried a port of Allwinner's (`sunxi_v2`) and disabled it when it moved to Linux 6.19, but its device trees still describe the hardware, the HDMI driver's sound side is built in, and the driver works as a module. So `06f-hdmi-audio.sh` builds MiniMyth2's current port out of tree and nothing on the boot partition changes. Origin and licence: [build/kernel/hdmi-audio/README.md](../build/kernel/hdmi-audio/README.md).
@@ -92,7 +99,7 @@ Worth reporting upstream to ROCKNIX (the same driver is used on their other devi
 
 ## Packaging (updates without reflashing)
 
-The eight modules Handtop builds (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
+The nine modules Handtop builds (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
 
 - `06-hardware.sh` writes `/etc/handtop/boot-abi` (platform, ROCKNIX release, kernel release, SHA-256 of `KERNEL`); ROCKNIX's DDR3 and DDR4 images carry the same `KERNEL` (checked 2026-11-18).
 - The package's `preinst` refuses to unpack unless `boot-abi` names the `KERNEL` it was built for. The Update app doesn't get that far: on a card with another kernel it holds Handtop's packages and offers only Debian's updates, saying a new image is needed ([services/update.md](services/update.md)).
@@ -105,5 +112,5 @@ Tested 2026-11-18 on a copy of the rootfs: installed and owned; an upgrade kept 
 
 1. Set `ROCKNIX_VERSION` in `build/platforms/h700.sh` (the image checksums come from ROCKNIX's own `.sha256` files, `build/01-fetch-rocknix.sh`), and `JOYPAD_COMMIT` / `JOYPAD_SHA256` there from that release's `projects/ROCKNIX/packages/linux-drivers/rocknix-joypad/package.mk`.
 2. Check whether that release's rocknix-joypad has the rumble locking fix (merged upstream in November 2026). If so, retire Handtop's own build of the driver: remove `06d-joypad.sh` **and its call in `build/build-rootfs.sh`** and the patch, take `rocknix-singleadc-joypad.ko` out of `build/pkg/modules.txt` (the modules package then no longer replaces ROCKNIX's file, and `joypad=previous` has nothing to switch to: update [services/update.md](services/update.md) and the recovery tests), and re-test vibration.
-3. `06b`–`06f` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, or a symbol version differs; fix those before building an image.
-4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, and HDMI sound.
+3. `06b`–`06g` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID or RFCOMM setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, or a symbol version differs; fix those before building an image.
+4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, HDMI sound, and a recording from a Bluetooth headset.

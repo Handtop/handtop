@@ -3,8 +3,9 @@
 ## Unreleased
 
 - **HDMI: the picture comes back by itself.** When a display drops for a moment because you pulled the charger or the handheld woke up, Handtop puts the picture back as it was, without opening the Display app. Plugging a display in yourself still opens it. More in the [Display guide](docs/apps/display.md)
+- **Bluetooth headset microphones work.** Start a recording or a call in an app and the headset switches to its call mode by itself, and back to music quality about two seconds after the app stops. While the microphone is on, everything in the headset sounds like a phone call: Bluetooth headsets can't do both ([#78](https://github.com/Handtop/handtop/issues/78))
 - **Fixes:** a display that dropped and returned while the Display app was open could stay without a layout, wallpaper and the right pointer speed.
-- **For builders:** `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). Its output stays off for now.
+- **For builders:** `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). Its output stays off for now. `build/06g-rfcomm.sh` builds the kernel's RFCOMM module for headset microphones.
 
 ## v0.6.5
 Controls draws every handheld, the Update offer and release notes read better, and the Reporter can include your previous session's logs.

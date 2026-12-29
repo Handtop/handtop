@@ -35,7 +35,7 @@ Everything Debian/systemd and our design need is present:
 | Gamepad | `rocknix-singleadc-joypad.ko` (module, auto-loaded from device tree) |
 | GPU / display / HDMI | `DRM_PANFROST=y`, `DRM_SUN4I=y`, `DRM_SUN8I_DW_HDMI=y` |
 | Wi-Fi | `RTW88_8821CS=y`, `CFG80211=y`, `MAC80211=y` |
-| Bluetooth | `BT=m`, `BT_HCIUART=m` + `BT_HCIUART_RTL=y`, `BT_HIDP=m` (no `BT_RFCOMM` — fine, not needed) |
+| Bluetooth | `BT=m`, `BT_HCIUART=m` + `BT_HCIUART_RTL=y`, `BT_HIDP=m` (no `BT_RFCOMM`, which headset microphones need: Handtop builds it, [kernel.md](kernel.md)) |
 | zram | `ZRAM=m` (module present) |
 | USB audio / USB Ethernet | `SND_USB_AUDIO=y`; `cdc_ether`, `r8152`, `asix` etc. as modules |
 | Audit | not set — Debian works without it |

@@ -170,7 +170,8 @@ fi
 """ % (kver, kver, mod, mod)
     deb(outdir, mod, version, "arm64", [], "Handtop: kernel modules for ROCKNIX's H700 kernel %s" % kver,
         "Video decoder (Cedrus, VP9 helper), wired Xbox 360 controller function, uhid for\n"
-        " Bluetooth LE input, HDMI audio, and the gamepad driver with Handtop's vibration fix, built for\n"
+        " Bluetooth LE input, Bluetooth headset microphones, HDMI audio, and\n"
+        " the gamepad driver with Handtop's vibration fix, built for\n"
         " kernel %s (KERNEL sha256 %s)." % (kver, ksha), files, {"preinst": preinst, "postinst": postinst}, root,
         # The update worker reads it before scheduling: a card with another KERNEL needs a new image.
         fields={"Handtop-Kernel-SHA256": ksha, "Handtop-Kernel-Release": kver})
