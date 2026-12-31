@@ -55,6 +55,8 @@ imv
 qpdfview
 mpv
 python3-mpv               # libmpv for the Music app (src/media)
+mpv-mpris                 # play / pause / next from headphones and media keys, in Videos (Music has its own)
+playerctl                 # the same for media keys (overlay/usr/local/bin/handtop-media)
 libva2                    # VA-API client library: Chromium and VLC decode on the VPU through it
 libva-drm2                # vaGetDisplayDRM(), for clients that hand the driver a render node
 xarchiver

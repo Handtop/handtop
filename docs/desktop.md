@@ -34,19 +34,47 @@ Since 2026-10-26 blueman's applet and tray no longer run all the time (they took
 - **No tray menu.** blueman's right-click menu (quick connect to recent devices, turn Bluetooth
   off, send files) is gone; the same things are in Bluetooth Manager (tap the icon). Already paired
   devices still reconnect by themselves (that is BlueZ / the device, not the applet).
+- **Trusting what you pair is Handtop's job.** Bluetooth Manager doesn't mark a device it pairs as
+  trusted. While its window is closed nobody can be asked, so BlueZ refused the sound of headphones
+  that connected by themselves: "connected", but silent and missing in Sound. `rg35xxh-bluetooth
+  --watch` trusts a device when you pair it, and once the ones paired before. Take it back with
+  **Trust** in Bluetooth Manager. Not during an External Controller mode, whose service decides.
 - **No connection pop-ups** ("connected to …") from blueman's applet while the window is closed.
 - **No receiving files over Bluetooth (OBEX)** while the window is closed (blueman's transfer
   service lives in the applet). Rarely used on a handheld.
 - **Remembering "Bluetooth off" is now Handtop's job.** blueman's applet used to remember the
   on / off choice; bluetoothd alone switches the adapter on at every start (`AutoEnable`, its
-  default). `rg35xxh-bluetooth --watch` saves it (`~/.local/state/rg35xxh-bluetooth-power`, not
-  during External Controller mode's set-up) and switches Bluetooth off again at log-in, so it is
-  briefly on during boot.
+  default). `rg35xxh-bluetooth --watch` saves the adapters that are off
+  (`~/.local/state/rg35xxh-bluetooth-power`) and switches them off again at log-in, or when a USB
+  adapter is plugged in, so they are briefly on. One counts as switched off when it stays off for
+  4 seconds and Bluetooth hasn't just restarted, because every adapter is off for a moment then.
+  External Controller modes don't count.
+- **It also names the adapters** after the handheld's model ("RG40XX V", from its profile), and a
+  USB one "RG40XX V (USB)": that is what phones, PCs and Bluetooth Manager show. Only instead of the
+  host name, never of a name you gave. The host name stays `rg35xxh` on every model.
 - **The icon is a Waybar module, not a tray item**: it sits right after the input-mode icon,
   before Wi-Fi and Tailscale, and has no right-click menu.
 - blueman's own tray icon is switched off in the gsettings defaults (`org.blueman.general
   plugin-list`: `!StatusIcon`, plus `!ShowConnected` and `!StatusNotifierItem`, which would load
   it again), so opening Bluetooth Manager does not add a second Bluetooth icon.
+
+## Media keys and headphone buttons
+
+Play / pause, next, previous and stop reach **Music, Videos and Chromium**, whichever window is in front. They come from three places:
+
+- **Bluetooth headphones** (a tap on AirPods, the buttons of others): BlueZ's `mpris-proxy`, a user service, passes them to the player. Volume on the headphones works through PipeWire.
+- **Media keys of a keyboard:** labwc runs `handtop-media` (`rc.xml`), which picks the player that is playing, else the first paused one, with `playerctl`.
+- **The handheld's buttons:** Controls offers Play / pause, Next song and Previous song. They are those same keys.
+
+**One proxy for each Bluetooth adapter.** AirPods send "next" and "previous" only over an adapter that has a player registered with BlueZ; without one, every press arrives as "play". Debian's `mpris-proxy` (5.82) registers players with the adapter it sees first, so on a [USB adapter](usb-bluetooth.md) a double press did nothing. BlueZ 5.86 added `--index`: `build/04f-mpris-proxy.sh` builds that newer version, `rg35xxh-bluetooth --watch` starts one for each adapter it sees (`handtop-mpris-proxy@hci0.service` in the user's session, under 1 MB each), and Debian's `mpris-proxy.service` stays off while ours is installed. Tried and dropped: udev starting them (`SYSTEMD_USER_WANTS`), which misses the adapters that are there before you log in. Two presses while the music is paused only start it again; the AirPods send "play" for that themselves.
+
+The players offer themselves over MPRIS, the desktop's standard for this. Chromium does it on its own. Videos gets it from Debian's `mpv-mpris`, which mpv loads by itself. Music has its own (`src/media/handtop_media/mpris.py`): `mpv-mpris` runs GLib's main loop on its own thread, which in an app with a window is the window's loop, and closing Music then hung.
+
+Not covered: AirPods don't report a bud taken out this way, and Moonlight has no MPRIS (the PC's player is what you want there).
+
+## Headphones after a sleep
+
+A sleep switches the Bluetooth adapters off and on, and headphones on your ears don't come back by themselves after that; AirPods do only when they come out of their case. So the headphones and speakers connected before the sleep are connected again: `system-sleep/handtop-resumed` has `handtop-bluetooth-wake` note them, and after waking starts `handtop-bluetooth-wake.service`, which waits for their adapter and tries twice. It does nothing for other devices (keyboards and controllers connect when you press a key) or while an External Controller mode is on. If you used the headphones with your phone meanwhile, they connect to the handheld as well.
 
 ## Bluetooth headset microphones
 

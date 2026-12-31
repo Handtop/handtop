@@ -3,7 +3,8 @@
 
     python3 build/pkg/build-platform-debs.py <rootfs> <outdir> <version> <kernel release> <KERNEL sha256>
 
-handtop-modules-h700-<kernel>: the modules in modules.txt, copied from <rootfs>. They only work
+handtop-modules-h700-<kernel>: the modules in modules.txt and the firmware of USB Bluetooth
+adapters (/usr/lib/firmware/<kernel>/, build/06i-usb-bluetooth.sh), copied from <rootfs>. The modules only work
 with the exact kernel they were built against, which lives on the boot partition and changes
 only by reflashing, so the package refuses to unpack unless /etc/handtop/boot-abi names the same
 kernel (its SHA-256). On an upgrade the patched joypad driver being replaced is kept as
@@ -107,6 +108,18 @@ def release_notes(changelog, release, limit=12):
     return lines[:limit] or None
 
 
+def firmware(root, kver):
+    """The USB Bluetooth adapters' firmware and its licence, as 06i-usb-bluetooth.sh installed them."""
+    top = "/usr/lib/firmware/%s" % kver
+    have = sorted(os.path.join(dp, n)[len(root):] for dp, _, names in os.walk(root + top) for n in names)
+    with open(os.path.join(os.path.dirname(HERE), "kernel", "usb-bluetooth", "firmware.txt")) as f:
+        want = {"%s/%s" % (top, name) for line in f if (name := line.split("#", 1)[0].strip())}
+    want.add("%s/licenses/firmware-realtek.gz" % top)
+    if set(have) != want:
+        raise SystemExit("firmware in the rootfs differs from firmware.txt: %s" % sorted(set(have) ^ want))
+    return have
+
+
 def meta_fields():
     rel = os.environ.get("HANDTOP_RELEASE_VERSION")
     if not rel:
@@ -137,6 +150,7 @@ def main():
     for p in files:
         if not os.path.isfile(root + p):
             raise SystemExit("module missing in the rootfs: %s" % p)
+    files += firmware(root, kver)
     mod = "handtop-modules-h700-%s" % kver
     joy = "/usr/lib/modules/%s/%s" % (kver, JOYPAD)
     preinst = """#!/bin/sh
@@ -170,8 +184,8 @@ fi
 """ % (kver, kver, mod, mod)
     deb(outdir, mod, version, "arm64", [], "Handtop: kernel modules for ROCKNIX's H700 kernel %s" % kver,
         "Video decoder (Cedrus, VP9 helper), wired Xbox 360 controller function, uhid for\n"
-        " Bluetooth LE input, Bluetooth headset microphones, HDMI audio, and\n"
-        " the gamepad driver with Handtop's vibration fix, built for\n"
+        " Bluetooth LE input, Bluetooth headset microphones, HDMI audio, USB\n"
+        " Bluetooth adapters with their firmware, and the gamepad driver with Handtop's vibration fix, built for\n"
         " kernel %s (KERNEL sha256 %s)." % (kver, ksha), files, {"preinst": preinst, "postinst": postinst}, root,
         # The update worker reads it before scheduling: a card with another KERNEL needs a new image.
         fields={"Handtop-Kernel-SHA256": ksha, "Handtop-Kernel-Release": kver})

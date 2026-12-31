@@ -69,6 +69,7 @@ https://github.com/user-attachments/assets/5b9c8174-7347-4bde-bfd1-8e235b3e2d23
 - Notifications when USB or Bluetooth devices connect or disconnect, the charger is plugged in or out, the battery is full, or the monitor is unplugged
 - Sleep from the power menu or after 10 min idle; Power tap wakes
 - **Battery saver** (power menu, or tap the battery on the taskbar): CPU capped at 1.0 GHz, screen dimmed; low-battery warning at 10 % and a clean shutdown at 5 %
+- **USB Bluetooth adapters**: the common ones work when plugged in ([list](docs/usb-bluetooth.md))
 - Charges while switched off (power button boots)
 - Wi-Fi (and the timezone) set up from Windows/macOS by editing `wifi.txt` on the boot partition
 - Chromium with uBlock Origin Lite and enhanced-h264ify (installed automatically on first launch when online; the second makes YouTube play on the hardware decoder); zram + 2 GB swap file

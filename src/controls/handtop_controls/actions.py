@@ -7,6 +7,8 @@ SIMPLE = [
     ("click_left", "Left click"), ("click_right", "Right click"), ("click_middle", "Middle click"),
     ("click_back", "Back (mouse)"), ("click_forward", "Forward (mouse)"),
     ("copy", "Copy"), ("paste", "Paste"), ("osk_toggle", "On-screen keyboard"),
+    ("key:KEY_PLAYPAUSE", "Play / pause"), ("key:KEY_NEXTSONG", "Next song"),
+    ("key:KEY_PREVIOUSSONG", "Previous song"),             # media keys: labwc runs handtop-media
     ("mode_gamepad", "Gamepad mode"), ("power_menu", "Power menu"), ("none", "Nothing"),
 ]
 SCROLL_MODIFIER = ("scroll_modifier", "Hold to scroll")     # held: the D-pad (and a lone stick) scroll

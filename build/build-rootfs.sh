@@ -10,6 +10,7 @@ bash ./04-install-packages.sh
 bash ./04b-nwg-drawer.sh
 bash ./04c-v4l2-ffmpeg.sh
 bash ./04e-va-api.sh
+bash ./04f-mpris-proxy.sh
 bash ./05-configure-base.sh
 bash ./06-hardware.sh
 bash ./06b-cedrus.sh
@@ -19,6 +20,7 @@ bash ./06e-uhid.sh
 bash ./06f-hdmi-audio.sh
 bash ./06g-rfcomm.sh
 bash ./06h-hdmi-5v.sh
+bash ./06i-usb-bluetooth.sh
 bash ./07-desktop.sh
 bash ./07b-osd.sh
 bash ./07c-bootsplash.sh

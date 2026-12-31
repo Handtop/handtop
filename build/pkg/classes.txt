@@ -11,6 +11,9 @@ generated        /usr/local/share/applications/mimeinfo.cache
 
 # ---- Handtop: desktop binaries in /usr/local/bin (before core's /usr/local/bin/*) ---------------
 handtop-desktop  /usr/local/bin/nwg-drawer
+handtop-desktop  /usr/local/bin/handtop-mpris-proxy
+handtop-desktop  /etc/systemd/user/handtop-mpris-proxy@.service
+handtop-desktop  /etc/systemd/user/mpris-proxy.service.d/handtop.conf
 handtop-desktop  /usr/local/bin/rg35xxh-osd
 handtop-desktop  /usr/local/bin/handtop-seasonal
 handtop-desktop  /usr/local/bin/rg35xxh-bootsplash
@@ -69,6 +72,7 @@ handtop-profiles /usr/local/share/handtop/profiles/models/*.toml
 # ---- Handtop: hardware, session and system services --------------------------------------------
 handtop-core     /usr/local/sbin/*
 handtop-core     /usr/local/lib/rg35xxh-inputd/*
+handtop-core     /usr/local/lib/handtop-bluetooth/*
 handtop-core     /usr/local/lib/rg35xxh-controls/*
 handtop-core     /etc/systemd/system/rg35xxh-*
 handtop-core     /etc/systemd/system/handtop-*

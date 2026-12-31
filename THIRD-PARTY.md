@@ -14,6 +14,7 @@ Taken unmodified from the official image
 | Linux kernel 7.2.0 (`KERNEL`), kernel modules, device trees | GPL-2.0 | ROCKNIX `20261001` tag: `projects/ROCKNIX/packages/linux` (linux 7.2 + patches), `projects/ROCKNIX/devices/H700/` |
 | U-Boot (SPL + U-Boot) | GPL-2.0+ | ROCKNIX `20261001` tag, U-Boot package and H700 device files |
 | Firmware blobs (Wi-Fi/Bluetooth, etc.) | Various redistributable vendor licenses | ROCKNIX `20261001` tag / linux-firmware |
+| Firmware of USB Bluetooth adapters (`/usr/lib/firmware/<kernel>/`) | Realtek's redistributable licence; text in `licenses/` there | Debian `firmware-realtek`, by `build/06i-usb-bluetooth.sh` |
 
 `build/01-fetch-rocknix.sh` downloads that exact image (SHA-256 checked) and
 `build/02-extract-rocknix.sh` extracts these parts.
@@ -24,8 +25,10 @@ Taken unmodified from the official image
 |---|---|---|
 | `sunxi-cedrus.ko` (video decoder module) | GPL-2.0 | linux 7.2 (kernel.org) + ROCKNIX `20261001` kernel patches + `build/kernel/0001-cedrus-add-h616-variant.patch` (Chen-Yu Tsai, upstream "arm64: allwinner: h616: Support Video Engine" v3) + `build/kernel/0002-cedrus-64-byte-stride.patch` (this project) + the cedrus patches in `build/kernel/libreelec/` (Jernej Skrabec, from LibreELEC.tv master `f59641e`, 2026-11-01, `0438` added 2026-11-05 and rebased, plus one of this project's), built by `build/06b-cedrus.sh` |
 | `v4l2-vp9.ko` (VP9 probability-adaptation helpers) | GPL-2.0 | linux 7.2 (kernel.org), with `CONFIG_V4L2_VP9` selected by `build/kernel/libreelec/0421-...`, built by `build/06b-cedrus.sh` |
+| Driver of USB Bluetooth adapters (`extra/usb-bluetooth/`, unchanged) | GPL-2.0-or-later, `btmtk.ko` ISC | linux 7.2 (kernel.org), built by `build/06i-usb-bluetooth.sh` |
 | Video-engine device-tree overlay | GPL-2.0 / MIT (as upstream sunxi DTs) | `build/dts/rg35xxh-video-engine.dtso`, based on patch 7/7 of the same series |
 | nwg-drawer v0.7.5 | MIT | https://github.com/nwg-piotr/nwg-drawer, built by `build/04b-nwg-drawer.sh` |
+| BlueZ 5.88, only its `mpris-proxy` (unchanged) | GPL-2.0-or-later | https://github.com/bluez/bluez, built by `build/04f-mpris-proxy.sh` |
 | FFmpeg 7.1.6 with the V4L2 request-API patchset, plus a local patch registering the decoders under the DRM device type | GPL-2.0-or-later | https://github.com/FFmpeg/FFmpeg tag `n7.1.6` (commit `bfc1195a2bc9b3d88cd4d1fddfb23193a6ef08ee`) + the patchset from https://github.com/Kwiboo/FFmpeg (`f46e514491172d15bd74b4abb1814cd2f05a763e..fad85d9c76611c09b561167ab405c667a0dcdeb7`, branch `v4l2-request-n7.1.3`) + `build/patches/ffmpeg-v4l2request-drm.patch`, built by `build/04c-v4l2-ffmpeg.sh` |
 
 ## Fonts in the Retro, Glass, Pocket and Signal themes

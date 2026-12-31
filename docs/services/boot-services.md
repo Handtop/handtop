@@ -16,6 +16,7 @@ Small services that run at boot or in the background. All are in `overlay/` (scr
 | `rg35xxh-btpad`, `rg35xxh-btclassic`, `rg35xxh-usbpad`, `rg35xxh-switchpad`, `rg35xxh-switchbt` | External Controller modes; started by the app only, never at boot ([../apps/external-controller.md](../apps/external-controller.md)) |
 | `rg35xxh-drive-notify@`, `rg35xxh-drive-removed@` | Toasts for plugged / removed drives, started by udev ([../apps/files.md](../apps/files.md)) |
 | `rg35xxh-device-notify@` | Toasts for USB devices plugged in / out and for the charger, started by udev ([device-notify.md](device-notify.md)) |
+| `handtop-bluetooth-wake` | After a sleep: connects the headphones again that were connected before it ([../desktop.md](../desktop.md#headphones-after-a-sleep)) |
 | `rg35xxh-cpucap` | Battery saver's CPU speed cap (sudo, `on` / `off` only; [../apps/power-menu.md](../apps/power-menu.md)) |
 | `rg35xxh-lowpower` | Low-power state of the old "Screen off" mode (not in the power menu any more; [../apps/power-menu.md](../apps/power-menu.md)) |
 

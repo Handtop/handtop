@@ -3,13 +3,17 @@
 #   rg35xxh-bluetooth            Waybar image module "image#bluetooth": prints the icon for the
 #                                current state in the current theme (blueman's icon names, from
 #                                the theme's rendered icon theme; the package's own when the
-#                                theme asks for them): off (or blocked), on, on + a device connected
+#                                theme asks for them): off (or blocked), on, on + a device connected.
+#                                With a USB adapter as well: on if any is on
 #   rg35xxh-bluetooth --watch    started by the labwc autostart: follows BlueZ's signals
 #                                (adapter powered, device connected / disconnected, bluetoothd
 #                                restarted) and tells Waybar to redraw the icon at once; a
 #                                toast when a device connects or disconnects (see bt_toast). Also
-#                                remembers whether you turned Bluetooth off (bluetoothd alone
-#                                switches it on at every start) and turns it off again at log-in
+#                                remembers which adapters you turned off (bluetoothd alone switches
+#                                them on at every start) and turns them off again at log-in or when
+#                                a USB adapter is plugged in; names them after the handheld; and
+#                                trusts the devices you pair (see trust)
+#   rg35xxh-bluetooth --close    closes Bluetooth Manager, before an External Controller mode
 #   rg35xxh-bluetooth --manager  taskbar click: the Bluetooth Manager window. blueman's applet
 #                                runs only while it is open (pairing agent, notifications) and
 #                                without its own tray icon (its StatusIcon plugin is switched off
@@ -17,7 +21,10 @@
 ICONS="${XDG_STATE_HOME:-$HOME/.local/state}/rg35xxh/theme/icon-theme/22x22/status"   # rg35xxh-theme
 STOCK=/usr/share/icons/hicolor/22x22/status                                             # blueman's own
 SIG=10                          # Waybar "signal" of image#bluetooth
-SAVED="$HOME/.local/state/rg35xxh-bluetooth-power"   # "off" after you switched it off
+SAVED="$HOME/.local/state/rg35xxh-bluetooth-power"   # the addresses of the adapters you switched off
+                                # ("off": all of them, written before Handtop knew USB adapters)
+TRUSTED="$HOME/.local/state/rg35xxh-bluetooth-trusted"   # exists once the devices paired earlier are trusted
+SYSFS="${HANDTOP_BLUETOOTH_SYSFS:-/sys/class/bluetooth}"
 
 # Tell Waybar to re-run this script. Only a Waybar that has been up for >= 3 s: a real-time
 # signal that arrives before Waybar has installed its handlers (session start, restart) kills it
@@ -29,6 +36,112 @@ refresh() {
   done
   return 0
 }
+
+# ------------------------------------------------------------------------------------ adapters
+# The kernel numbers them in the order it finds them: hci0 can be a USB adapter.
+# ("hci0:256" is a device connected through hci0.)
+adapters() { for a in "$SYSFS"/hci*; do case "$a" in *:*) ;; *) [ -e "$a" ] && echo "${a##*/}" ;; esac; done; }
+adapter_get() {   # $1 hci<n>, $2 property; prints the value without quotes
+  busctl get-property org.bluez "/org/bluez/$1" org.bluez.Adapter1 "$2" 2>/dev/null \
+    | sed 's/^[a-z] //; s/^"\(.*\)"$/\1/'
+}
+adapter_set() { busctl set-property org.bluez "/org/bluez/$1" org.bluez.Adapter1 "$2" "$3" "$4" 2>/dev/null; }
+any() {           # is property $1 (Powered, Connected) true for any adapter or device?
+  busctl --json=short call org.bluez / org.freedesktop.DBus.ObjectManager GetManagedObjects 2>/dev/null \
+    | grep -q "\"$1\":{\"type\":\"b\",\"data\":true}"
+}
+
+# An External Controller mode switches adapters off and on and renames them: hands off meanwhile.
+in_mode() { [ -e "$XDG_RUNTIME_DIR/rg35xxh-bt-mode" ] || [ -e "$XDG_RUNTIME_DIR/rg35xxh-wired-mode" ]; }
+
+# An adapter's name, for phones, PCs and Bluetooth Manager: the model from the profile, with "(USB)",
+# "(USB 2)" ... on USB adapters. Never instead of a name of yours, only of:
+#   - the host name BlueZ gives it ("rg35xxh", "rg35xxh #2")
+#   - a controller's: External Controller couldn't take it back when the adapter was pulled out or the
+#     handheld went off during a mode
+#   - a "(USB)" name that another adapter here has too (they were never plugged in together before)
+taken() {         # does another adapter than $1 have the name $2?
+  for a in $(adapters); do [ "$a" != "$1" ] && [ "$(adapter_get "$a" Alias)" = "$2" ] && return 0; done
+  return 1
+}
+name_adapter() {
+  now=$(adapter_get "$1" Alias)
+  case "$now" in
+    "$(hostname)"|"$(hostname) #"[0-9]*|"Pro Controller"|"Handtop (Xbox)"|"Handtop Gamepad") ;;
+    *" (USB)"|*" (USB "[0-9]*")") taken "$1" "$now" || return 0 ;;
+    *) return 0 ;;
+  esac
+  model=$(timeout 5s handtop-profile get name 2>/dev/null) && [ -n "$model" ] || return 0
+  model=${model#Anbernic } name=$model n=1
+  case "$(readlink -f "$SYSFS/$1/device")" in */usb[0-9]*)
+    name="$model (USB)"
+    while taken "$1" "$name"; do n=$((n + 1)); name="$model (USB $n)"; done ;;
+  esac
+  adapter_set "$1" Alias s "$name"
+}
+
+# Headphones that connect by themselves (out of their case) get their sound only if they are trusted
+# or if somebody is asked, and nobody is while Bluetooth Manager is closed: they were connected, but
+# silent. Bluetooth Manager doesn't trust what it pairs, so it is done here. Pairing needs its window
+# and your yes. Not in an External Controller mode, where any PC may pair (its service decides).
+trust() {         # $1 the device's path
+  in_mode || [ "$(busctl get-property org.bluez "$1" org.bluez.Device1 Trusted 2>/dev/null)" != "b false" ] \
+    || busctl set-property org.bluez "$1" org.bluez.Device1 Trusted b true 2>/dev/null
+}
+trust_earlier() { # once: what was paired before Handtop did this
+  [ -e "$TRUSTED" ] || in_mode && return 0
+  for d in $(busctl --list tree org.bluez 2>/dev/null | grep -E '^/org/bluez/hci[0-9]+/dev_[0-9A-F_]+$'); do
+    [ "$(busctl get-property org.bluez "$d" org.bluez.Device1 Paired 2>/dev/null)" = "b true" ] && trust "$d"
+  done
+  mkdir -p "${TRUSTED%/*}" && touch "$TRUSTED"
+}
+
+# Adapter $1 has just come up: your off choice for it, and its name.
+start_adapter() {
+  systemctl --user --no-block start "handtop-mpris-proxy@$1.service" 2>/dev/null     # headphone buttons
+  in_mode && return 0
+  i=0
+  until address=$(adapter_get "$1" Address); [ -n "$address" ] || [ $i -ge 10 ]; do    # known to bluetoothd
+    sleep 1; i=$((i + 1))
+  done
+  [ -n "$address" ] || return 0
+  name_adapter "$1"
+  [ "$(cat "$SAVED" 2>/dev/null)" = off ] || grep -qxF "$address" "$SAVED" 2>/dev/null || return 0
+  i=0
+  until [ "$(adapter_get "$1" Powered)" = true ] || [ $i -ge 10 ]; do     # bluetoothd switches it on first
+    sleep 1; i=$((i + 1))
+  done
+  adapter_set "$1" Powered b false
+}
+
+# Remember which adapters you switched off; $1 is a line of `gdbus monitor` with a Powered change. "Off"
+# counts only when that adapter stays off for 4 s and bluetoothd wasn't just started: at every start,
+# after a sleep and at the end of a controller mode an adapter is there before it is on. Noted as your
+# choice, it was switched off then. One that isn't plugged in keeps what it had.
+remember_power() {
+  h=${1#/org/bluez/}; h=${h%%:*}
+  in_mode && return 0
+  case "$1" in
+    *"'Powered': <true>"*) note_power "$(adapter_get "$h" Address)" on ;;
+    *"'Powered': <false>"*) (
+      first='' i=0
+      while [ $i -lt 4 ]; do
+        sleep 1
+        address=$(adapter_get "$h" Address)
+        [ -n "$address" ] && [ "$address" = "${first:-$address}" ] || exit 0
+        [ "$(adapter_get "$h" Powered)" = false ] && ! in_mode || exit 0
+        first=$address i=$((i + 1))
+      done
+      up=$(ps -o etimes= -C bluetoothd | tr -d ' ')
+      [ "${up:-0}" -ge 10 ] && note_power "$address" off ) & ;;
+  esac
+}
+note_power() (    # $1 an adapter's address, $2 on or off; one at a time
+  [ -n "$1" ] || exit 0
+  exec 9> "$SAVED.lock" && flock 9
+  { grep : "$SAVED" 2>/dev/null | grep -vxF "$1"; [ "$2" = on ] || echo "$1"; } > "$SAVED.new"
+  mv -f "$SAVED.new" "$SAVED"
+)
 
 # Toast for a device that connected or disconnected (a line of `gdbus monitor`). Checked again
 # 1.5 s later, in the background: a device that drops and comes straight back (some BLE mice and
@@ -49,23 +162,18 @@ bt_toast() {
     [ "$(busctl get-property org.bluez "$path" org.bluez.Device1 Connected 2>/dev/null)" = "b $want" ] \
       || { [ "$want" = false ] && [ -z "$(busctl get-property org.bluez "$path" org.bluez.Device1 Connected 2>/dev/null)" ]; } \
       || exit 0                            # changed back (or, disconnected: device removed is fine)
-    # (busctl prints anything but plain English letters as codes, "\\342\\200\\231" for the ’ in "Kim’s")
-    mac=$(echo "${path##*/dev_}" | tr _ :)
-    name=$(bluetoothctl info "$mac" 2>/dev/null | sed -n 's/^[[:space:]]*Alias: //p')
+    # (--json: otherwise busctl prints anything but plain English letters as codes, "\\342\\200\\231"
+    # for the ’ in "Kim’s". bluetoothctl would look only at one adapter's devices.)
+    name=$(busctl --json=short get-property org.bluez "$path" org.bluez.Device1 Alias 2>/dev/null \
+      | sed -n 's/^{"type":"s","data":"\(.*\)"}$/\1/p' | sed 's/\\\(["\\/]\)/\1/g')
     notify-send -a Bluetooth -t 4000 "${name:-Bluetooth device} $what" 2>/dev/null
   ) &
   return 0
 }
 
 state() {
-  for r in /sys/class/rfkill/rfkill*; do
-    [ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] && [ "$(cat "$r/soft" 2>/dev/null)" = 1 ] && { echo off; return; }
-  done
-  case "$(busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered 2>/dev/null)" in
-    "b true") ;;
-    *) echo off; return ;;
-  esac
-  [ -n "$(bluetoothctl devices Connected 2>/dev/null)" ] && echo connected || echo on
+  any Powered || { echo off; return; }           # (an adapter blocked with rfkill isn't powered)
+  any Connected && echo connected || echo on
 }
 
 case "${1:-}" in
@@ -77,25 +185,21 @@ case "${1:-}" in
     esac
     if [ -r "$ICONS/$n.png" ]; then echo "$ICONS/$n.png"; else echo "$STOCK/$n.png"; fi ;;
   --watch)
-    if [ "$(cat "$SAVED" 2>/dev/null)" = off ]; then      # your choice from the last session
-      i=0
-      until busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered >/dev/null 2>&1 \
-            || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done
-      bluetoothctl power off >/dev/null 2>&1
-    fi
     while :; do
       refresh                              # (also after bluetoothd restarts: BT Controller mode)
-      gdbus monitor --system --dest org.bluez 2>/dev/null | while read -r line; do
+      # The adapters there already, with the monitor running: one that comes up now isn't missed.
+      gdbus monitor --system --dest org.bluez 2>/dev/null | { for h in $(adapters); do start_adapter "$h"; done; trust_earlier; refresh
+       while read -r line; do
         case "$line" in
-          *Powered*)
-            refresh
-            # remember on / off, but not the off / on of External Controller mode's set-up
-            [ -e "$XDG_RUNTIME_DIR/rg35xxh-bt-mode" ] || [ -e "$XDG_RUNTIME_DIR/rg35xxh-wired-mode" ] \
-              || { [ "$(state)" = off ] && echo off || echo on; } > "$SAVED" ;;
+          *InterfacesAdded*org.bluez.Adapter1*)              # a USB adapter, or bluetoothd restarted
+            h=${line#*/org/bluez/hci}; start_adapter "hci${h%%[!0-9]*}"; refresh ;;
+          *org.bluez.Adapter1*\'Powered\'*) refresh; remember_power "$line" ;;
+          *org.bluez.Device1*\'Paired\':\ \<true\>*)          # (with Connected in the same line, at times)
+            trust "${line%%:*}"; refresh; bt_toast "$line" ;;
           *org.bluez.Device1*\'Connected\'*) refresh; bt_toast "$line" ;;
           *\'Connected\'*|*InterfacesAdded*|*InterfacesRemoved*) refresh ;;
         esac
-      done
+       done; }
       sleep 2
     done ;;
   --manager)
@@ -108,5 +212,12 @@ case "${1:-}" in
     blueman-manager >/dev/null 2>&1
     [ -n "$started" ] && kill "$started" 2>/dev/null
     ;;
-  *) echo "usage: rg35xxh-bluetooth [--watch|--manager]" >&2; exit 2 ;;
+  --close)
+    # A mode restarts bluetoothd, and a second later blueman's applet takes Bluetooth for switched off if
+    # any adapter isn't on yet, and blocks all of them (rfkill). Seen with a USB adapter.
+    window="/usr/bin/python3 /usr/bin/blueman-manager" applet="/usr/bin/python3 /usr/bin/blueman-applet"
+    pkill -x -f "$window"; pkill -x -f "$applet"
+    i=0
+    while pgrep -x -f "$window|$applet" >/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done ;;
+  *) echo "usage: rg35xxh-bluetooth [--watch|--manager|--close]" >&2; exit 2 ;;
 esac

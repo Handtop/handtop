@@ -8,6 +8,7 @@ import subprocess
 import threading
 
 from . import files, ui  # noqa: E402  (ui sets the GTK versions first)
+from .mpris import Mpris  # noqa: E402
 from .player import Player  # noqa: E402
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
@@ -91,6 +92,7 @@ class Music:
         outer.pack_start(self.stack, True, True, 0)
         outer.pack_start(self._bar(), False, False, 0)
         self.win.add(outer)
+        self.mpris = Mpris(self.player, self.win.present, self.win.destroy)
 
     def run(self):
         self._shown_times = None
@@ -101,6 +103,7 @@ class Music:
         self.loop.run()
 
     def _quit(self, *_):
+        self.mpris.close()
         self.player.close()
         self.loop.quit()
 
@@ -276,6 +279,7 @@ class Music:
 
     # ---- updates ---------------------------------------------------------------------------------
     def _changed(self):
+        self.mpris.update()
         st = self.player.state
         idle = st["idle-active"] or not st["path"]
         title, artist, album = self.player.title()

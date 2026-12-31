@@ -1,0 +1,13 @@
+# Kernel options of the USB Bluetooth driver that ROCKNIX leaves out, for
+# build/06i-usb-bluetooth.sh. "m" builds a module, "y" switches a feature of one on.
+# Which adapters they cover: docs/usb-bluetooth.md.
+#
+# Left off: CONFIG_BT_HCIBTUSB_AUTOSUSPEND, USB sleep while Bluetooth is idle. An RTL8761BU doesn't
+# answer after it (the next search ends in "command 0x2005 tx timeout" and a reset).
+CONFIG_BT_HCIBTUSB=m
+CONFIG_BT_HCIBTUSB_BCM=y
+CONFIG_BT_HCIBTUSB_MTK=y
+CONFIG_BT_HCIBTUSB_RTL=y
+CONFIG_BT_BCM=m
+CONFIG_BT_INTEL=m
+CONFIG_BT_MTK=m

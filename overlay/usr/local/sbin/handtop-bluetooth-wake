@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Headphones come back after a sleep. A sleep switches the Bluetooth adapters off and on, and
+headphones you are wearing don't reconnect by themselves after that (AirPods do when they come out of
+their case).
+
+  handtop-bluetooth-wake save   before the sleep (system-sleep/handtop-resumed): notes the headphones and
+                                speakers connected now
+  handtop-bluetooth-wake        after it (handtop-bluetooth-wake.service, nothing waits for it): connects
+                                them again over the same adapter, two tries each
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                "lib", "handtop-bluetooth"))
+import handtop_bluetooth  # noqa: E402
+
+SAVED = "/run/handtop-bluetooth-sleep"
+CONTROLLER = "/run/rg35xxh-extpad.sock"            # an External Controller mode is on
+ADAPTER, DEVICE = "org.bluez.Adapter1", "org.bluez.Device1"
+READY_S, TRIES, PAUSE_S = 20, 2, 3
+
+
+def playing_devices(objects):
+    """[(adapter address, device address)] of the headphones and speakers connected now."""
+    out = []
+    for ifs in objects.values():
+        d = ifs.get(DEVICE, {})
+        if d.get("Connected") and d.get("Paired") and str(d.get("Icon", "")).startswith("audio-"):
+            out.append((objects.get(d.get("Adapter"), {}).get(ADAPTER, {}).get("Address"), d["Address"]))
+    return out
+
+
+def find(objects, adapter, device):
+    """The device's path once its adapter is back and on, and whether it is connected (anywhere)."""
+    path = None
+    for p, ifs in objects.items():
+        d = ifs.get(DEVICE, {})
+        if d.get("Address") != device:
+            continue
+        if d.get("Connected"):
+            return p, True
+        a = objects.get(d.get("Adapter"), {}).get(ADAPTER, {})
+        if a.get("Address") == adapter and a.get("Powered"):
+            path = p
+    return path, False
+
+
+def save():
+    with open(SAVED, "w") as f:
+        json.dump(playing_devices(handtop_bluetooth.objects()), f)
+
+
+def wake():
+    try:
+        with open(SAVED) as f:
+            devices = json.load(f)
+        os.remove(SAVED)
+    except (OSError, ValueError):
+        return
+    for adapter, device in devices:
+        end, tries = time.monotonic() + READY_S, 0
+        while tries < TRIES and time.monotonic() < end:
+            if os.path.exists(CONTROLLER):
+                return
+            path, there = find(handtop_bluetooth.objects(), adapter, device)
+            if there:
+                break
+            if path:
+                tries += 1
+                r = subprocess.run(["busctl", "call", "--timeout=15", "org.bluez", path, DEVICE, "Connect"],
+                                   capture_output=True, text=True)
+                print("handtop-bluetooth-wake:", device, "connected" if r.returncode == 0 else r.stderr.strip(), flush=True)
+                if r.returncode == 0:
+                    break
+                end = time.monotonic() + READY_S
+            time.sleep(PAUSE_S if path else 0.5)
+
+
+if __name__ == "__main__":
+    save() if sys.argv[1:] == ["save"] else wake()

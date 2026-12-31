@@ -14,6 +14,10 @@ disconnects (bluetoothd restarts as a Pro Controller, without classic HID), and 
 After the service is up, the input daemon is told (SIGUSR2) to send it the controls, and the
 full-screen status page opens. Select + Start + L1 + R1 ends the mode.
 
+Bluetooth adapter: a list in the Bluetooth card ("Built-in", "USB dongle", "USB dongle 2" ...), for all Bluetooth
+modes, remembered in the same file; greyed out while there is only one. The services read the choice
+of a start from $XDG_RUNTIME_DIR (handtop_bluetooth.py).
+
 Battery saver: a switch above the cards (off by default), remembered in
 ~/.config/rg35xxh/external-controller; switching it on shows a pop-up on how to wake the screen. Battery saver opens the status page with --saver: fewer
 redraws, and the handheld's display off 30 s after connecting (Vol+/- or Power shows it again).
@@ -23,6 +27,10 @@ import socket
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                "lib", "handtop-bluetooth"))
+import handtop_bluetooth  # noqa: E402
 
 sys.path.insert(0, "/usr/local/lib/handtop-profile")
 try:
@@ -57,7 +65,8 @@ SAVER_HELP = ("The handheld's screen turns off 30 s after the other device conne
 
 
 def settings():
-    """key = value lines from SETTINGS (power = standard | saver, xbox-bt = le | classic)."""
+    """key = value lines from SETTINGS (power = standard | saver, xbox-bt = le | classic,
+    adapter = built-in | a USB adapter's address)."""
     out = {}
     try:
         with open(SETTINGS) as f:
@@ -77,7 +86,8 @@ def set_setting(key, value):
         os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
         with open(SETTINGS, "w") as f:
             f.write("# External Controller (rg35xxh-external-controller)\n"
-                    "# power = standard | saver;  xbox-bt = le | classic (better compatibility)\n")
+                    "# power = standard | saver;  xbox-bt = le | classic (better compatibility)\n"
+                    "# adapter = built-in | a USB adapter's address (Bluetooth)\n")
             for k, v in cur.items():
                 f.write(f"{k} = {v}\n")
     except OSError:
@@ -98,6 +108,11 @@ def classic_on():
     return settings().get("xbox-bt") == "classic"
 
 
+def wanted_adapter():
+    """The Bluetooth adapter you chose. If it isn't there, the services take another (handtop_bluetooth.pick)."""
+    return settings().get("adapter", handtop_bluetooth.BUILT_IN)
+
+
 def notify(title, text, ms=5000):
     subprocess.run(["notify-send", "-t", str(ms), title, text])
 
@@ -115,6 +130,12 @@ def start(mode):
         if other != mode and active(u):
             subprocess.run(["systemctl", "stop", u])
             time.sleep(1)
+    if mode in BLUETOOTH:
+        subprocess.run(["rg35xxh-bluetooth", "--close"])      # Bluetooth Manager would block Bluetooth
+        try:
+            handtop_bluetooth.save_choice(wanted_adapter())
+        except OSError as e:
+            print("rg35xxh-external-controller: Bluetooth adapter not passed on:", e, file=sys.stderr)
     if subprocess.run(["systemctl", "start", unit]).returncode:
         notify(NAMES[mode], "Could not start" + (" (is Bluetooth on?)" if mode in BLUETOOTH else ""), 6000)
         return 1
@@ -146,21 +167,6 @@ def start(mode):
     return 0
 
 
-def connected_bt_devices():
-    """Names of the Bluetooth devices connected right now (bluetoothctl), [] if none or unknown."""
-    try:
-        out = subprocess.run(["bluetoothctl", "devices", "Connected"], capture_output=True, text=True,
-                             timeout=3).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    names = []
-    for line in out.splitlines():
-        parts = line.split(" ", 2)
-        if len(parts) >= 2 and parts[0] == "Device":
-            names.append(parts[2] if len(parts) == 3 else parts[1])
-    return names
-
-
 def window_size(display):
     output = internal_output()
     screen = display.get_default_screen()
@@ -177,7 +183,7 @@ def choose():
     import gi
     gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gdk, Gtk
+    from gi.repository import Gdk, GLib, Gtk, Pango
 
     icons = ICONS                     # the current theme's icons (rg35xxh-theme renders them)
     sys.path.insert(0, "/usr/local/lib/rg35xxh-theme")
@@ -245,41 +251,51 @@ def choose():
     def go(mode):
         if mode == "bt" and classic_on():
             mode = "bt-classic"
-        if mode in ("switch-bt", "bt-classic") and not confirm_switch_bt():
+        if mode in ("switch-bt", "bt-classic") and not confirm_disconnect(mode):
             return
         picked["mode"] = mode
         win.destroy()
 
-    def confirm_switch_bt():
-        """Bluetooth: Switch restarts Bluetooth as a Pro Controller: say which connections go away."""
-        names = connected_bt_devices()
+    def confirm_disconnect(mode):
+        """Classic Bluetooth modes restart Bluetooth as a controller: say which connections go away."""
+        what = "Switch Pro Controller" if mode == "switch-bt" else "Xbox controller"
+        names = handtop_bluetooth.connected()
         if not names:
             return True
         esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         d = Gtk.MessageDialog(transient_for=win, modal=True, message_type=Gtk.MessageType.WARNING,
                               buttons=Gtk.ButtonsType.NONE, text="Bluetooth devices will disconnect")
         d.format_secondary_markup(
-            "Bluetooth restarts as a Switch Pro Controller. These disconnect now:\n"
+            f"Bluetooth restarts as {'an' if what[0] == 'X' else 'a'} {what}. These disconnect now:\n"
             + "".join(f"  • {esc(n)}\n" for n in names)
             + "\nBluetooth keyboards, mice and controllers stay off until you end "
-              "Switch mode. Others (headphones) may need reconnecting afterwards.")
+              "the mode. Others (headphones) may need reconnecting afterwards.")
         d.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        d.add_button("Start Switch mode", Gtk.ResponseType.OK)
+        d.add_button("Start", Gtk.ResponseType.OK)
         d.set_default_response(Gtk.ResponseType.OK)
         ok = d.run() == Gtk.ResponseType.OK
         d.destroy()
         return ok
 
     def split_card(ic, title, sub, halves, extra=None):
-        """A card: icon and title on top, then halves to pick from, one above the other. A frame
-        instead of a button, so only the halves are clickable."""
+        """A card: the icon with the title and sub (a text or a widget) beside it, then extra, then
+        halves to pick from, one above the other. A frame instead of a button, so only the halves
+        are clickable."""
         frame = Gtk.Frame()
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
         frame.add(col)
-        col.pack_start(icon(ic), False, False, 4)
-        lab = Gtk.Label(justify=Gtk.Justification.CENTER)
-        lab.set_markup(f"<span size='large' weight='bold'>{title}</span>" + (f"\n<small>{sub}</small>" if sub else ""))
-        col.pack_start(lab, False, False, 0)
+        top = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        top.pack_start(icon(ic), False, False, 0)
+        beside = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        lab = Gtk.Label(xalign=0)
+        lab.set_markup(f"<span size='large' weight='bold'>{title}</span>")
+        beside.pack_start(lab, False, False, 0)
+        if isinstance(sub, str):
+            text, sub = sub, Gtk.Label(xalign=0)
+            sub.set_markup(f"<small>{text}</small>")
+        beside.pack_start(sub, False, False, 0)
+        top.pack_start(beside, False, False, 0)
+        col.pack_start(top, False, False, 4)
         if extra is not None:
             col.pack_start(extra, False, False, 0)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -320,10 +336,48 @@ def choose():
             d.destroy()
     csw.set_active(classic_on())
     csw.connect("notify::active", on_classic)
-    bt = split_card("inputmode-bt", "Bluetooth", "", (
+    # Which Bluetooth adapter: always shown, greyed out while there is only one
+    pick = Gtk.ComboBoxText(halign=Gtk.Align.START)
+    for cell in pick.get_cells():
+        cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+        cell.set_property("max-width-chars", 16)
+        cell.set_property("width-chars", 13)
+        cell.set_property("scale", 0.85)
+    shown = {"found": None, "list": None, "look": 0}
+
+    def show_adapters():
+        """Follows USB adapters plugged in or pulled out while the window is open."""
+        found = handtop_bluetooth.adapters()
+        if found != shown["found"]:
+            shown.update(found=found, look=6)
+        if shown["look"]:                            # BlueZ knows and names a new one a little later
+            shown["look"] -= 1
+            entries = handtop_bluetooth.describe(found)
+            if entries != shown["list"]:
+                shown["list"] = None                 # the changes below aren't your choice
+                pick.remove_all()
+                for choice, _name, label in entries:
+                    pick.append(choice, label)
+                if not entries:
+                    pick.append("", "None found")
+                now = handtop_bluetooth.pick(wanted_adapter(), found)[1]
+                pick.set_active(next((i for i, e in enumerate(entries) if e[1] == now), 0))
+                pick.set_sensitive(len(entries) > 1)
+                shown["list"] = entries
+        return True
+
+    def on_adapter(_pick):
+        if shown["list"] and pick.get_active_id():
+            set_setting("adapter", pick.get_active_id())
+    pick.connect("changed", on_adapter)
+    show_adapters()
+    timer = GLib.timeout_add_seconds(1, show_adapters)
+    win.connect("destroy", lambda _w: GLib.source_remove(timer))
+
+    bt = split_card("inputmode-bt", "Bluetooth", pick, (
         ("bt", "usbtarget-pc", "Xbox", "PC or phone. Xbox controller."),
         ("switch-bt", "usbtarget-console", "Switch", "Experimental. F = Home.")), extra=crow)
-    split_card("inputmode-wired", "USB cable", "Right USB-C port (OTG2/DC).",
+    split_card("inputmode-wired", "USB cable", "Right USB-C port\n(OTG2/DC).",
                (("usb", "usbtarget-pc", "Xbox", "PC: Xbox 360 controller."),
                 ("switch", "usbtarget-console", "Switch", "Dock or OTG. F = Home.")))
     bt.grab_focus()

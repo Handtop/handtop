@@ -1,0 +1,8 @@
+[Unit]
+Description=Reconnect Bluetooth headphones after a sleep
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/handtop-bluetooth-wake
+TimeoutStartSec=120

@@ -31,7 +31,7 @@ In the low-battery watcher (`rg35xxh-lowbattery --watch`, every 30 s, so up to 3
 
 ## Bluetooth devices
 
-In `rg35xxh-bluetooth --watch`, which already follows BlueZ's signals for the taskbar icon (no extra process): a `Connected` change on a device (`org.bluez.Device1`, `/org/bluez/hci*/dev_*`) starts a background check 1.5 s later, which shows the toast only if the device is still in that state, so a device that drops and comes straight back (some BLE mice and keyboards when idle) shows nothing. The name is the device's BlueZ alias, read with `bluetoothctl` because `busctl` prints other than plain English letters as codes ("Bluetooth device" if it was already removed). Skipped while Bluetooth Manager is open (blueman's applet shows its own toasts) and during an External Controller Bluetooth mode (`$XDG_RUNTIME_DIR/rg35xxh-bt-mode`; its status screen shows the host).
+In `rg35xxh-bluetooth --watch`, which already follows BlueZ's signals for the taskbar icon (no extra process): a `Connected` change on a device (`org.bluez.Device1`, `/org/bluez/hci*/dev_*`) starts a background check 1.5 s later, which shows the toast only if the device is still in that state, so a device that drops and comes straight back (some BLE mice and keyboards when idle) shows nothing. The name is the device's BlueZ alias, read with `busctl --json` because plain `busctl` prints other than English letters as codes, and `bluetoothctl` knows only one adapter's devices ("Bluetooth device" if it was already removed). Skipped while Bluetooth Manager is open (blueman's applet shows its own toasts) and during an External Controller Bluetooth mode (`$XDG_RUNTIME_DIR/rg35xxh-bt-mode`; its status screen shows the host).
 
 ## Monitor unplugged
 

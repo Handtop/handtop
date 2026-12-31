@@ -20,10 +20,12 @@ handtop-recovery.service                 enable
 handtop-update-apply.service             enable
 handtop-update-boot-check.service        enable
 handtop-user-dirs.service                enable-user
+handtop-mpris-proxy@.service             on-demand
 handtop-report-send.path                 enable-user
 handtop-report-send.timer                on-demand
 handtop-report-send.service              on-demand
 handtop-report-send-now.service          on-demand
+handtop-bluetooth-wake.service           on-demand
 rg35xxh-bootlog.service                  on-demand
 rg35xxh-bootlog-update.service           on-demand
 rg35xxh-btclassic.service                on-demand

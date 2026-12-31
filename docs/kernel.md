@@ -26,6 +26,7 @@ Rejected for now: building our own GCC 16 cross compiler (a toolchain to build, 
 | `rfcomm.ko` | Not built (`# CONFIG_BT_RFCOMM is not set`) | **Added**: the kernel's own RFCOMM socket layer, unchanged | Microphones of Bluetooth headsets (HFP/HSP) | `build/06g-rfcomm.sh` |
 | `snd_soc_sunxi_ahub_dam.ko`, `snd_soc_sunxi_ahub.ko`, `snd_soc_sunxi_machine.ko` | Disabled since its 6.19 kernel (the device tree still has the hardware) | **Added**: Allwinner's audio hub driver as MiniMyth2 maintains it + 1 local patch | HDMI sound | `build/06f-hdmi-audio.sh`, `build/kernel/hdmi-audio/` |
 | `handtop-hdmi-5v.ko` | Not there; the HDMI port has no 5 V on battery | **New**: Handtop's own module | Many TVs and monitors stay invisible without the 5 V | `build/06h-hdmi-5v.sh`, `build/kernel/hdmi-5v/` |
+| `btusb.ko`, `btintel.ko`, `btbcm.ko`, `btmtk.ko` | Not built (`# CONFIG_BT_HCIBTUSB is not set`) | **Added**: the kernel's own drivers, unchanged, and Realtek's firmware from Debian | USB Bluetooth adapters | `build/06i-usb-bluetooth.sh`, `build/kernel/usb-bluetooth/` |
 | `rocknix-singleadc-joypad.ko` | ROCKNIX's build of rocknix-joypad `d02ed13` | **Replaced**: same source + a locking fix in the rumble path + the sticks' whole travel | A change of vibration strength could freeze the whole handheld; the outer part of a stick's push was cut off | `build/06d-joypad.sh`, `build/kernel/rocknix-joypad/` |
 | U-Boot, `KERNEL`, all other modules, firmware | ROCKNIX's | Unchanged | | `build/02-extract-rocknix.sh`, `build/06-hardware.sh` |
 
@@ -113,6 +114,10 @@ The module asks for the booster through the kernel's regulator framework, the wa
 
 Tested 2026-12-31 on an RG35XX H (DDR4), loaded by hand, on battery with a Samsung TV and a Hansung monitor: both found, also after replugging; the TV back about a second after waking up; off and on with its remote without losing the 5 V. Charger in and out three times: off within one or two samples of a log taken every 40 ms. No kernel errors.
 
+### `btusb.ko` (added)
+
+ROCKNIX's kernel has the driver of the built-in Bluetooth chip and none for USB adapters. `06i-usb-bluetooth.sh` builds the kernel's own `btusb` with its helpers for Intel's, Broadcom's and MediaTek's chips out of tree, unchanged; Realtek's helper (`btrtl`) is ROCKNIX's. The options (`build/kernel/usb-bluetooth/config.txt`) reach the C code through a generated header, so ROCKNIX's `.config` stays as it is. The step stops if ROCKNIX turns one of them on, or if a module or firmware file is missing. Installed under `extra/usb-bluetooth/`. Which adapters: [usb-bluetooth.md](usb-bluetooth.md).
+
 ### `rocknix-singleadc-joypad.ko` (replaced, rumble fix and stick travel)
 
 The gamepad and vibration motor driver comes from ROCKNIX's separate [rocknix-joypad](https://github.com/ROCKNIX/rocknix-joypad) package; `06d-joypad.sh` downloads the exact commit ROCKNIX 20261001 builds (`JOYPAD_COMMIT`, checksum from ROCKNIX's `package.mk`), applies the patches in `build/kernel/rocknix-joypad/`, builds it for H700 and installs it **over ROCKNIX's file** (same path, `rocknix-joypad/rocknix-singleadc-joypad.ko`). Its imports are identical to ROCKNIX's build of the same source.
@@ -133,7 +138,7 @@ Measured with it on an RG35XX H (DDR4, 2026-12-31): the edge is at 2870–3000 s
 
 ## Packaging (updates without reflashing)
 
-The ten modules Handtop builds (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
+The modules Handtop builds and the USB Bluetooth adapters' firmware (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
 
 - `06-hardware.sh` writes `/etc/handtop/boot-abi` (platform, ROCKNIX release, kernel release, SHA-256 of `KERNEL`); ROCKNIX's DDR3 and DDR4 images carry the same `KERNEL` (checked 2026-11-18).
 - The package's `preinst` refuses to unpack unless `boot-abi` names the `KERNEL` it was built for. The Update app doesn't get that far: on a card with another kernel it holds Handtop's packages and offers only Debian's updates, saying a new image is needed ([services/update.md](services/update.md)).
@@ -146,5 +151,5 @@ Tested 2026-11-18 on a copy of the rootfs: installed and owned; an upgrade kept 
 
 1. Set `ROCKNIX_VERSION` in `build/platforms/h700.sh` (the image checksums come from ROCKNIX's own `.sha256` files, `build/01-fetch-rocknix.sh`), and `JOYPAD_COMMIT` / `JOYPAD_SHA256` there from that release's `projects/ROCKNIX/packages/linux-drivers/rocknix-joypad/package.mk`.
 2. Check whether that release's rocknix-joypad has the rumble locking fix (merged upstream in November 2026) and reports the sticks' whole travel (not offered upstream yet). Drop each patch that is no longer needed. If both are there, retire Handtop's own build of the driver: remove `06d-joypad.sh` **and its call in `build/build-rootfs.sh`** and the patch, take `rocknix-singleadc-joypad.ko` out of `build/pkg/modules.txt` (the modules package then no longer replaces ROCKNIX's file, and `joypad=previous` has nothing to switch to: update [services/update.md](services/update.md) and the recovery tests), and re-test vibration.
-3. `06b`–`06h` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID or RFCOMM setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, the device tree feeds the HDMI port itself or has no `boost` any more, or a symbol version differs; fix those before building an image.
-4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, HDMI sound, a TV on battery, and a recording from a Bluetooth headset.
+3. `06b`–`06i` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID or RFCOMM setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, the device tree feeds the HDMI port itself or has no `boost` any more, ROCKNIX turned on the USB Bluetooth driver, or a symbol version differs; fix those before building an image.
+4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, HDMI sound, a TV on battery, a recording from a Bluetooth headset, and a USB Bluetooth adapter.

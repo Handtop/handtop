@@ -1,0 +1,11 @@
+[Unit]
+Description=Bluetooth mpris proxy for %i
+Documentation=man:mpris-proxy(1)
+# Started by rg35xxh-bluetooth --watch for each adapter it sees. Stays when the adapter goes (pulled
+# out, or in a sleep) and serves the next one with that number.
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/local/bin/handtop-mpris-proxy --index %i
+Restart=on-failure
+RestartSec=2

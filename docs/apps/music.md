@@ -18,6 +18,7 @@ The window fills the available desktop space. Larger screens can show more songs
   - A seek bar with the times.
   - Shuffle, previous (back to the start of the song when more than 3 s in), play / pause, next, and repeat (off → all songs → this song).
   - **Screen off** (see below). L1 goes back to the songs, and Space plays / pauses.
+- **From headphones and media keys:** play / pause, next, previous and stop, also with the window behind others or the screen off ([../desktop.md](../desktop.md#media-keys-and-headphone-buttons)).
 - Closing the window stops the music. One window per app: a second start brings it to the front.
 - `~/Music` is created if it's missing.
 

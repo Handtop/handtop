@@ -59,6 +59,10 @@ GO_SHA256_ARM64="6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbd
 GO_DEFAULT="$WORK/tools/go/bin/go"
 GO_TOOLCHAIN="${GO_TOOLCHAIN:-$GO_DEFAULT}"   # or set to your own Go >= 1.25
 
+# BlueZ's mpris-proxy, newer than Debian's for its --index option (04f-mpris-proxy.sh)
+MPRIS_PROXY_VERSION="5.88"
+MPRIS_PROXY_COMMIT="34b6f8e0e998728ce9e8e64e280d9d390c511804"
+
 source "$TOP/build/lib/safety.sh"
 
 IMAGE_NAME="handtop"

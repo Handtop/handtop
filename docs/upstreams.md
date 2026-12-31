@@ -92,6 +92,6 @@ Anything new that the build downloads or builds outside apt gets a section in `b
 Since v0.5.0 these pieces ship as packages from Handtop's apt repository, so a fix reaches a card through Apps → Update:
 
 - **FFmpeg:** our build under Debian's own package names with a higher version (`<Debian version>+handtop<rev>`), pinned above Debian's by `handtop-keyring` (Debian's own FFmpeg at −1), rebuilt whenever this check reports a new Debian version ([video-decode.md](video-decode.md), "Updating FFmpeg").
-- **The VA-API driver:** `handtop-video`. **nwg-drawer:** `handtop-desktop`.
+- **The VA-API driver:** `handtop-video`. **nwg-drawer** and **mpris-proxy:** `handtop-desktop`.
 - **Kernel modules:** `handtop-modules-h700-<kernel>`, for the kernel the card runs ([kernel.md](kernel.md)).
 - **The boot layer** (ROCKNIX's kernel, U-Boot, device trees, firmware) stays reflash-only: a release that needs a new image says so in the Update app, and the card still gets Debian's updates.

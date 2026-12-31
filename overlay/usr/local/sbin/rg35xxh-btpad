@@ -49,6 +49,11 @@ import dbus.service
 from evdev import ecodes as E
 from gi.repository import GLib
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                "lib", "handtop-bluetooth"))
+import handtop_bluetooth  # noqa: E402
+
+HCI = None                    # our adapter, "hci0" (choose_adapter)
 BLUEZ = "org.bluez"
 ADAPTER_IFACE = "org.bluez.Adapter1"
 GATT_MGR = "org.bluez.GattManager1"
@@ -66,7 +71,6 @@ RETRY_MS = 10              # link busy: send the newest report again after this
 PROFILE_NAMES = {"xbox": "Handtop (Xbox)", "generic": "Handtop Gamepad"}   # short: fits the advertisement
 SOCKET = "/run/rg35xxh-extpad.sock"                 # shared with rg35xxh-usbpad (one runs at a time)
 STATUS_SOCKET = "/run/rg35xxh-extpad-status.sock"   # JSON lines for the status screen
-LAST_HOST = "/var/lib/rg35xxh/btpad-last-host"     # "address<TAB>name" of the last connected host
 HID_UUIDS = ("00001124-", "00001812-")              # remote is an input device (keyboard, pad)
 EVENT = struct.Struct("<HHi")
 APPEARANCE_GAMEPAD = 0x03C4
@@ -605,7 +609,7 @@ class Status:
 
 
 class Hosts:
-    """Tracks which PC/phone (a paired device that is not itself an input device) is connected."""
+    """Tracks which PC/phone (a paired device that is no keyboard, headphones ...) is connected."""
 
     def __init__(self, bus, adapter_path, status):
         self.bus, self.adapter_path, self.status = bus, adapter_path, status
@@ -621,7 +625,7 @@ class Hosts:
 
     @staticmethod
     def is_host(p):
-        return (not str(p.get("Icon", "")).startswith("input-")
+        return (not str(p.get("Icon", "")).startswith(("input-", "audio-"))
                 and not any(str(u).startswith(HID_UUIDS) for u in p.get("UUIDs", [])))
 
     def refresh(self):
@@ -636,29 +640,11 @@ class Hosts:
         if conn:
             name = str(conn.get("Alias") or conn.get("Name") or conn["Address"])
             self.connected = (str(conn["Address"]), name, str(conn.get("AddressType", "public")))
-            try:
-                os.makedirs(os.path.dirname(LAST_HOST), exist_ok=True)
-                with open(LAST_HOST, "w") as f:
-                    f.write(f"{conn['Address']}\t{name}\n")
-            except OSError:
-                pass
             self.status.update(state="connected", device=name)
             return
         self.connected = None
-        paired = [h for h in hosts if h.get("Paired")]
-        if paired:
-            last = None
-            try:
-                with open(LAST_HOST) as f:
-                    addr, last = f.read().rstrip("\n").split("\t", 1)
-                if not any(str(h["Address"]) == addr for h in paired):
-                    last = None
-            except (OSError, ValueError):
-                pass
-            name = last or str(paired[0].get("Alias") or paired[0].get("Name") or paired[0]["Address"])
-            self.status.update(state="waiting", device=name, rssi=None)
-        else:
-            self.status.update(state="pairing", device=None, rssi=None)
+        # No name while waiting: any PC or phone can connect, paired or new.
+        self.status.update(state="waiting" if any(h.get("Paired") for h in hosts) else "pairing", device=None, rssi=None)
 
     def poll(self):
         self.refresh()
@@ -697,7 +683,23 @@ def battery():
 
 def btmgmt(*args):
     # btmgmt waits for shell input when started by systemd; "quit" on stdin makes it exit.
-    return subprocess.run(["btmgmt", *args], input="quit\n", capture_output=True, text=True, timeout=10).stdout
+    index = ("--index", HCI[3:]) if HCI else ()       # without it, btmgmt changes hci0, whichever that is
+    return subprocess.run(["btmgmt", *index, *args], input="quit\n", capture_output=True, text=True,
+                          timeout=10).stdout
+
+
+def choose_adapter():
+    """The adapter chosen in External Controller, or the one there is. Sets HCI for this run."""
+    global HCI
+    kind, HCI = handtop_bluetooth.pick(handtop_bluetooth.saved_choice())
+    log("Bluetooth adapter:", f"{HCI} ({kind})" if HCI else "none")
+
+
+def powered():
+    """Has bluetoothd switched our adapter on?"""
+    out = subprocess.run(["busctl", "get-property", "org.bluez", f"/org/bluez/{HCI}", ADAPTER_IFACE, "Powered"],
+                         capture_output=True, text=True, timeout=5).stdout
+    return out.strip() == "b true"
 
 
 def bredr_enabled():
@@ -789,8 +791,7 @@ def xbox_identity(on):
     unblock_bt()
     if on:                       # let bluetoothd bring the adapter up before we change its settings
         for _ in range(50):
-            out = subprocess.run(["bluetoothctl", "show"], capture_output=True, text=True, timeout=5).stdout
-            if "Powered: yes" in out:
+            if powered():
                 break
             time.sleep(0.2)
         time.sleep(1)
@@ -798,6 +799,7 @@ def xbox_identity(on):
 
 
 def main():
+    choose_adapter()
     unblock_bt()
     xbox = PROFILE == "xbox"
     if xbox:
@@ -827,7 +829,8 @@ def run():
     for _ in range(100):                 # bluetoothd may just have been restarted (Xbox identity)
         try:
             om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-            adapter_path = next((p for p, ifs in om.GetManagedObjects().items() if GATT_MGR in ifs), None)
+            adapter_path = next((p for p, ifs in om.GetManagedObjects().items()
+                                 if GATT_MGR in ifs and str(p) == f"/org/bluez/{HCI}"), None)
         except dbus.exceptions.DBusException:
             adapter_path = None
         if adapter_path:
@@ -949,6 +952,14 @@ def run():
             loop.quit()
         return False
     GLib.timeout_add_seconds(60, no_pad)
+
+    def adapter_there():         # a USB adapter can be pulled out
+        if os.path.exists(f"{handtop_bluetooth.SYSFS}/{HCI}"):
+            return True
+        log("the Bluetooth adapter is gone: stopping")
+        loop.quit()
+        return False
+    GLib.timeout_add_seconds(2, adapter_there)
     GLib.timeout_add_seconds(60, lambda: (level.notify(bytes([battery()])), True)[1])
 
     def stop(*_):

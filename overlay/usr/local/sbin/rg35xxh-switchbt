@@ -67,6 +67,11 @@ import dbus.service
 from evdev import ecodes as E
 from gi.repository import GLib
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                "lib", "handtop-bluetooth"))
+import handtop_bluetooth  # noqa: E402
+
+HCI = None                    # our adapter, "hci0" (choose_adapter)
 BLUEZ = "org.bluez"
 OM_IFACE = "org.freedesktop.DBus.ObjectManager"
 PROP_IFACE = "org.freedesktop.DBus.Properties"
@@ -880,7 +885,7 @@ def general_inquiry_code():
     """Answer the general inquiry code (GIAC 0x9E8B33), which the Switch and PCs search with,
     while the kernel's limited discoverable mode keeps the class's 0x2000 bit (see the top)."""
     try:
-        subprocess.run(["hcitool", "-i", "hci0", "cmd", "0x03", "0x003A", "01", "33", "8B", "9E"],
+        subprocess.run(["hcitool", "-i", HCI, "cmd", "0x03", "0x003A", "01", "33", "8B", "9E"],
                        capture_output=True, timeout=5, check=True)
     except (OSError, subprocess.SubprocessError) as e:
         log("could not set the general inquiry code:", e)
@@ -888,7 +893,23 @@ def general_inquiry_code():
 
 # ------------------------------------------------------------------ bluetoothd identity
 def btmgmt(*args):
-    return subprocess.run(["btmgmt", *args], input="quit\n", capture_output=True, text=True, timeout=10).stdout
+    index = ("--index", HCI[3:]) if HCI else ()       # without it, btmgmt changes hci0, whichever that is
+    return subprocess.run(["btmgmt", *index, *args], input="quit\n", capture_output=True, text=True,
+                          timeout=10).stdout
+
+
+def choose_adapter():
+    """The adapter chosen in External Controller, or the one there is. Sets HCI for this run."""
+    global HCI
+    kind, HCI = handtop_bluetooth.pick(handtop_bluetooth.saved_choice())
+    log("Bluetooth adapter:", f"{HCI} ({kind})" if HCI else "none")
+
+
+def powered():
+    """Has bluetoothd switched our adapter on?"""
+    out = subprocess.run(["busctl", "get-property", "org.bluez", f"/org/bluez/{HCI}", ADAPTER_IFACE, "Powered"],
+                         capture_output=True, text=True, timeout=5).stdout
+    return out.strip() == "b true"
 
 
 def unblock_bt():
@@ -957,8 +978,7 @@ def identity(on):
     unblock_bt()
     if on:
         for _ in range(50):
-            out = subprocess.run(["bluetoothctl", "show"], capture_output=True, text=True, timeout=5).stdout
-            if "Powered: yes" in out:
+            if powered():
                 break
             time.sleep(0.2)
         time.sleep(1)
@@ -973,7 +993,8 @@ def run():
     for _ in range(100):                 # bluetoothd has just been restarted
         try:
             om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-            adapter_path = next((p for p, ifs in om.GetManagedObjects().items() if ADAPTER_IFACE in ifs), None)
+            adapter_path = next((p for p, ifs in om.GetManagedObjects().items()
+                                 if ADAPTER_IFACE in ifs and str(p) == f"/org/bluez/{HCI}"), None)
         except dbus.exceptions.DBusException:
             adapter_path = None
         if adapter_path:
@@ -1108,7 +1129,7 @@ def run():
             return
         discoverable(True)
         host = last_host()
-        status.update(state="waiting" if host else "pairing", device=device_name(host) if host else None, rssi=None)
+        status.update(state="waiting" if host else "pairing", device=None, rssi=None)
         if host:
             reconnect_start()
 
@@ -1140,7 +1161,7 @@ def run():
     discoverable(True)
     host = last_host()
     if host:
-        status.update(state="waiting", device=device_name(host))
+        status.update(state="waiting")
         reconnect_start()
 
     def rate():
@@ -1155,6 +1176,14 @@ def run():
             loop.quit()
         return False
     GLib.timeout_add_seconds(60, no_pad)
+
+    def adapter_there():         # a USB adapter can be pulled out
+        if os.path.exists(f"{handtop_bluetooth.SYSFS}/{HCI}"):
+            return True
+        log("the Bluetooth adapter is gone: stopping")
+        loop.quit()
+        return False
+    GLib.timeout_add_seconds(2, adapter_there)
     for sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda *a: (loop.quit(), False)[1])
     loop.run()
@@ -1178,6 +1207,7 @@ def run():
 
 
 def main():
+    choose_adapter()
     unblock_bt()
     identity(True)
     try:

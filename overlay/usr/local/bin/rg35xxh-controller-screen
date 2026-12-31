@@ -96,7 +96,7 @@ ACCENT = {"bt": (0.37, 0.50, 0.74), "usb": (0.75, 0.54, 0.36), "switch": (0.80, 
 
 STATE_TEXT = {
     "pairing": ("Ready to pair", "On your PC or phone: Bluetooth > Add device > \"Handtop (Xbox)\""),
-    "waiting": ("Waiting for {dev}", "Turn on Bluetooth there; it reconnects by itself"),
+    "waiting": ("Waiting for Bluetooth connection…", "Paired devices reconnect. New: Add device > \"Handtop (Xbox)\""),
     "connected": ("Connected to {dev}", None),
     "cable": ("Connect the USB cable", "Right USB-C port (OTG2/DC) to the PC; the handheld charges meanwhile"),
     None: ("Starting…", None),
@@ -105,7 +105,7 @@ SWITCH_CABLE_HINT = "Right USB-C port to the Switch dock (USB-A), or through a U
 SWITCH_HINT = "F: Home (hold: quick settings)    F + Select: Capture"
 SWITCH_BT_TEXT = {      # Switch over Bluetooth (rg35xxh-switchbt): pairing happens on the Switch
     "pairing": ("Ready to pair", "On the Switch: Controllers > Change Grip/Order"),
-    "waiting": ("Waiting for {dev}", "Wake the Switch; the handheld reconnects by itself"),
+    "waiting": ("Waiting for Bluetooth connection…", "Wake the Switch. New one: Controllers > Change Grip/Order"),
 }
 
 

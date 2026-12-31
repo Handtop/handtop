@@ -1,4 +1,4 @@
-# Kernel modules Handtop builds for ROCKNIX's H700 kernel (06b-06h), relative to
+# Kernel modules Handtop builds for ROCKNIX's H700 kernel (06b-06i), relative to
 # /usr/lib/modules/<kernel>/. Shipped as one set in handtop-modules-h700-<kernel>.
 extra/sunxi-cedrus.ko
 kernel/drivers/media/v4l2-core/v4l2-vp9.ko
@@ -10,3 +10,8 @@ extra/snd_soc_sunxi_ahub.ko
 extra/snd_soc_sunxi_machine.ko
 extra/handtop-hdmi-5v.ko
 rocknix-joypad/rocknix-singleadc-joypad.ko
+# USB Bluetooth adapters (06i, docs/usb-bluetooth.md)
+extra/usb-bluetooth/btbcm.ko
+extra/usb-bluetooth/btintel.ko
+extra/usb-bluetooth/btmtk.ko
+extra/usb-bluetooth/btusb.ko

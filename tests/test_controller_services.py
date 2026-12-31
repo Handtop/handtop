@@ -302,3 +302,44 @@ def test_strangers_are_new_untrusted_pairings_only(mod):
     }
     before = {"/a/old_pc", "/a/old_untrusted"}
     assert mod.strangers(devs, before) == ["/a/new_stranger"]
+
+
+# ---- the Bluetooth adapter chosen in External Controller, whatever the kernel numbered it
+@pytest.mark.parametrize("name, argv", [("rg35xxh-btpad", ()), ("rg35xxh-switchbt", ()), ("rg35xxh-switchbt", ("--xbox",))])
+def test_only_the_chosen_adapter_is_touched(name, argv, monkeypatch):
+    mod, ran = load(name, argv), []
+    monkeypatch.setattr(mod.handtop_bluetooth, "adapters", lambda: {"hci1": "built-in", "hci0": "usb"})
+    monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **k: ran.append(cmd) or types.SimpleNamespace(stdout="b true\n"))
+    for want, hci in (("built-in", "hci1"), ("usb", "hci0")):
+        monkeypatch.setattr(mod.handtop_bluetooth, "saved_choice", lambda w=want: w)
+        mod.choose_adapter()
+        ran.clear()
+        mod.btmgmt("power", "off")
+        assert ran == [["btmgmt", "--index", hci[3:], "power", "off"]]
+        assert mod.powered() and ran[-1][3] == f"/org/bluez/{hci}"
+        if name == "rg35xxh-switchbt":
+            mod.general_inquiry_code()
+            assert ran[-1][:3] == ["hcitool", "-i", hci]
+    monkeypatch.setattr(mod.handtop_bluetooth, "adapters", dict)
+    mod.choose_adapter()
+    assert mod.HCI is None
+
+
+def test_no_script_assumes_which_number_an_adapter_has():
+    overlay = os.path.join(TOP, "overlay", "usr", "local")
+    for folder in ("bin", "sbin"):
+        for name in sorted(os.listdir(os.path.join(overlay, folder))):
+            path = os.path.join(overlay, folder, name)
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for number, line in enumerate(f, 1):
+                    code = line.split("#", 1)[0]
+                    assert not any(s in code for s in ('"hci0"', "/hci0", " hci0 ")), f"{name}:{number}: {line}"
+
+
+def test_headphones_are_no_host():
+    """Paired with the same adapter, they stood on the status screen: "Waiting for AirPods"."""
+    is_host = load("rg35xxh-btpad", ()).Hosts.is_host
+    assert not is_host({"Icon": "audio-headphones"}) and not is_host({"Icon": "input-keyboard"})
+    assert is_host({"Icon": "phone"}) and is_host({"Icon": "computer"}) and is_host({})
