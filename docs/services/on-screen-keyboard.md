@@ -55,6 +55,8 @@ The keyboard fills the width of the **handheld screen**. It looks for the profil
 | HDMI, extend | Bottom of the handheld screen (right of the monitor), same as handheld-only. |
 | HDMI, mirror | Bottom of the mirrored picture. |
 
+**Closing** (`_close()`): the keyboard reserves one pixel less for its last frame and disappears right behind it. Without that, a window behind another one could stay at the height it had above the keyboard, and show up like that when the window in front was closed. labwc 0.8.3 asks every window for its new size, but a covered window gets no frames and can't answer; after 0.1 s labwc takes the old, full size as current, so with the keyboard gone it has nothing to send, although the window was last told the small size. The changed pixel makes it send every size again. labwc 0.20.4 keeps the size it asked for (`handle_configure_timeout` in its `src/xdg.c`), so this can go once Debian has that.
+
 Switching is done by `rg35xxh-display osk on|off` (see `desktop.md` → External display; not while the Display app is open, which keeps the handheld screen on by itself).
 
 ## Visual design

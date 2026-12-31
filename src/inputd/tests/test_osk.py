@@ -74,3 +74,56 @@ def test_panel_glyph_follows_width(load_osk):
     for width, compact in ((640, True), (720, False), (640, True)):
         keyboard._on_size_allocate(window, SimpleNamespace(width=width))
         assert ("compact" in classes) is compact
+
+
+@pytest.fixture
+def closing(load_osk):
+    """A keyboard on screen with a fake window: log holds what the compositor would see."""
+    osk = load_osk()
+    log, frames, timers = [], {}, {}
+
+    def connect(signal, fn):
+        assert signal == "after-paint"
+        frames[1] = fn
+        return 1
+
+    def timeout_add(ms, fn):
+        assert ms < 100                                 # labwc forgets the size after 100 ms
+        timers[7] = fn
+        return 7
+
+    clock = SimpleNamespace(connect=connect, disconnect=frames.pop)
+    k = osk.OnScreenKeyboard.__new__(osk.OnScreenKeyboard)
+    k.shown, k.panel, k._held, k._closing, k._wait, k.buttons = True, False, None, None, None, []
+    k.win = SimpleNamespace(get_window=lambda: SimpleNamespace(get_frame_clock=lambda: clock), get_mapped=lambda: True,
+                            get_allocated_height=lambda: 170, queue_draw=lambda: None, hide=lambda: log.append("hidden"))
+    osk.GtkLayerShell.set_exclusive_zone = lambda _window, zone: log.append(zone)
+    osk.GLib.timeout_add, osk.GLib.source_remove = timeout_add, timers.pop
+    return SimpleNamespace(k=k, log=log, frames=frames, timers=timers)
+
+
+def test_closing_changes_the_reserved_height_for_one_frame(closing):
+    closing.k.hide()
+    assert closing.log == [169] and not closing.k.visible
+    closing.frames[1]()                                 # that frame is out
+    assert closing.log == [169, "hidden"]
+    assert not closing.frames and not closing.timers and closing.k._closing is None
+
+
+def test_closing_twice_or_without_a_frame_still_closes(closing):
+    closing.k.hide()
+    closing.k.hide()
+    assert closing.log == [169, "hidden"] and not closing.frames and not closing.timers
+    closing.log.clear()
+    closing.k.hide()
+    assert closing.timers[7]() is False                 # no frame came (output off)
+    assert closing.log == [169, "hidden"] and not closing.frames and not closing.timers
+
+
+def test_closing_is_plain_when_nothing_is_reserved(closing):
+    closing.k.panel = True
+    closing.k._close()
+    closing.k.panel = False
+    closing.k.win.get_mapped = lambda: False
+    closing.k._close()
+    assert closing.log == ["hidden", "hidden"] and closing.k._closing is None

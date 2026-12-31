@@ -155,6 +155,7 @@ class OnScreenKeyboard:
         self.shown = False          # tracked here: the window may appear a moment later
         self.panel = False          # full-screen keyboard panel on the handheld (monitor-only mode)
         self._wait = None
+        self._closing = None        # (frame clock, handler, timer) between _close() and _closed()
 
         self.css = Gtk.CssProvider()
         self.theme = None
@@ -247,7 +248,7 @@ class OnScreenKeyboard:
             self._wait = None
             if not self.shown:
                 return False
-            self.win.hide()   # layer-shell properties apply on (re)map
+            self._closed()    # layer-shell properties apply on (re)map
             ctx = self.win.get_style_context()
             (ctx.add_class if self.panel else ctx.remove_class)("panel")
             if mon is not None:  # Otherwise the compositor can place the surface.
@@ -275,13 +276,42 @@ class OnScreenKeyboard:
                     b.fade_timer = None
                 b.get_style_context().remove_class("hit")
                 b.get_style_context().remove_class("fading")
-        self.win.hide()
+        self._close()
         if self.panel:
             self.panel = False
             p = subprocess.Popen(["rg35xxh-display", "osk", "off"], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Wait for it in a thread, as the daemon's spawn() does, so it never stays a zombie.
             threading.Thread(target=p.wait, name="reap-osk-off", daemon=True).start()
+
+    # labwc 0.8.3 leaves windows behind another one at the height they had above the keyboard: a
+    # covered window can't answer the smaller size (it gets no frames), so after 0.1 s labwc takes
+    # its old size as current, and with the keyboard gone that size needs no change. Later the
+    # window comes up drawn in the last size it was told, the small one. So the keyboard reserves
+    # one pixel less for its last frame and closes right behind it: labwc then sends every window
+    # its size again. (labwc 0.20.4 remembers the size it asked for; docs/services/on-screen-keyboard.md)
+    CLOSE_MS = 40        # no frame by then (output off): close without it
+
+    def _close(self):
+        window = self.win.get_window()
+        if self.panel or not self.win.get_mapped() or window is None or self._closing:
+            self._closed()
+            return
+        GtkLayerShell.set_exclusive_zone(self.win, max(1, self.win.get_allocated_height() - 1))
+        clock = window.get_frame_clock()
+        # GDK's own handler, connected first, has sent the frame by the time ours runs.
+        self._closing = (clock, clock.connect("after-paint", lambda *_: self._closed()),
+                         GLib.timeout_add(self.CLOSE_MS, self._closed))
+        self.win.queue_draw()
+
+    def _closed(self):
+        if self._closing:
+            clock, handler, timer = self._closing
+            self._closing = None
+            clock.disconnect(handler)
+            GLib.source_remove(timer)
+        self.win.hide()
+        return False
 
     # ------------------------------------------------------------- navigation
     def move(self, dx, dy):
