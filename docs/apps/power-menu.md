@@ -24,14 +24,14 @@ Power-off permission: polkit rule `/etc/polkit-1/rules.d/50-rg35xxh-power.rules`
 
 ## Sleep — verified 2026-10-09
 
-**Light sleep (s2idle / "freeze") works.** The kernel offers only `s2idle` (`/sys/power/mem_sleep` = `[s2idle]`; the firmware has no PSCI deep suspend), so `systemctl suspend` = s2idle.
+**`systemctl suspend` uses the kernel's own choice of sleep.** `/sys/power/mem_sleep` shows it in brackets. On the RG35XX H with kernel 7.2.0 that is `s2idle [deep]`: deep sleep, where the firmware (PSCI) powers down more of the chip. Handtop doesn't set it, so where a kernel or firmware offers only light sleep (`s2idle`), that is used. The other models are not checked yet.
 
 | | |
 |---|---|
 | Enter | Power tap → power menu → **Sleep** (`rg35xxh-sleep`), or **auto-sleep** after 10 min without input |
 | Wake | **Tap Power** (`axp20x-pek` is a wake source; the wake press does not open the menu). RTC alarms also wake it. |
 | Resume | Clean: display back, Wi-Fi reconnects in ~5 s, Bluetooth firmware reloads, USB devices re-enumerate (USB receivers reconnect), audio OK. |
-| Battery | ~1 % per 10 min asleep (75 → 74 %, 3851 → 3835 mV over 10 min; coarse 1 % gauge steps) ≈ 5–6 %/h, ~15–20 h from full. Awake with the screen on draws ~0.41 A, roughly 2.5× more. |
+| Battery | ~1 % per 10 min asleep (75 → 74 %, 3851 → 3835 mV over 10 min; coarse 1 % gauge steps) ≈ 5–6 %/h, ~15–20 h from full. Awake with the screen on draws ~0.41 A, roughly 2.5× more. Measured with light sleep; deep sleep is not measured yet. |
 
 **Auto-sleep** (`swayidle` in the labwc autostart → `rg35xxh-autosleep`), settings in `/etc/rg35xxh/power.conf`:
 
