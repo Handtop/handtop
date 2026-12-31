@@ -340,6 +340,49 @@ def bluetooth(state):
 
 
 # ---- the Update app's taskbar badge --------------------------------------------------------------------
+def loudspeaker(a, x, y, fill, waves=2, wave="K"):
+    """A loudspeaker, 8x15, with a black outline: the magnet, then the cone."""
+    a.box(x, y + 4, x + 3, y + 10, "K")
+    a.rect(x + 1, y + 5, x + 2, y + 9, fill)
+    for i in range(4):
+        a.vline(x + 4 + i, y + 3 - i, y + 11 + i, fill)
+        a.px(x + 4 + i, y + 3 - i, "K")
+        a.px(x + 4 + i, y + 11 + i, "K")
+    a.vline(x + 8, y, y + 14, "K")
+    if waves:
+        a.vline(x + 11, y + 5, y + 9, wave)
+        a.px(x + 10, y + 4, wave); a.px(x + 10, y + 10, wave)
+    if waves == 2:
+        a.vline(x + 14, y + 4, y + 10, wave)
+        for i in (0, 1):
+            a.px(x + 13 - i, y + 3 - i, wave); a.px(x + 13 - i, y + 11 + i, wave)
+
+
+def sound(name):
+    """sound-<name>: where sound plays now (the taskbar button)."""
+    a = Art(23, 23)
+    if name.startswith("speaker"):
+        loudspeaker(a, 3, 4, "W", {"speaker": 2, "speaker-medium": 1, "speaker-low": 0}[name])
+    elif name in ("headphones", "bluetooth"):
+        a.hline(8, 14, 3, "K"); a.hline(6, 16, 4, "K")
+        for x in (4, 17):
+            a.rect(x, 5, x + 1, 6, "K")
+        a.rect(3, 7, 4, 12, "K"); a.rect(18, 7, 19, 12, "K")
+        for x in (2, 16):
+            a.box(x, 12, x + 4, 19, "K")
+            a.rect(x + 1, 13, x + 3, 18, "N" if name == "bluetooth" else "W")
+    elif name == "display":
+        a.box(1, 2, 21, 16, "K"); a.rect(2, 3, 20, 15, "W"); a.rect(4, 5, 18, 13, "T")
+        a.rect(9, 17, 13, 18, "K"); a.rect(6, 19, 16, 19, "K")
+        a.rect(7, 8, 8, 10, "W"); a.vline(9, 7, 11, "W"); a.vline(10, 6, 12, "W")
+        a.vline(13, 8, 10, "W"); a.px(12, 7, "W"); a.px(12, 11, "W")
+        a.vline(15, 7, 11, "W"); a.px(14, 6, "W"); a.px(14, 12, "W")
+    else:
+        loudspeaker(a, 2, 4, "G", 0)
+        a.grid(13, 7, ["RR...RR", "RRR.RRR", ".RRRRR.", "..RRR..", ".RRRRR.", "RRR.RRR", "RR...RR"])
+    return a
+
+
 def update_badge(failed=False):
     """Downloaded / installs at restart: a green arrow down into a grey tray. Failed: the tray with a
     red stop disc and a white "!"."""
@@ -633,6 +676,20 @@ def app(name):
         n.rect(13, 4, 14, 11, "K")
         n.rect(13, 14, 14, 15, "K")
         a = n.outlined("K")
+    elif name == "sound":
+        # a grey loudspeaker with a white glint and navy waves
+        for x, half in enumerate((3, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10)):
+            a.vline(3 + x, 14 - half, 14 + half, "S")
+            a.px(3 + x, 14 - half, "W")
+            a.px(3 + x, 14 + half, "G")
+        a.vline(6, 11, 17, "G")
+        a.vline(13, 4, 24, "G")
+        a = a.outlined("K")
+        for x, rows in ((17, ((0, 2, 1), (3, 4, 0), (5, 5, -1))), (22, ((0, 3, 1), (4, 6, 0), (7, 8, -1), (9, 9, -2)))):
+            for first, last, dx in rows:
+                for r in range(first, last + 1):
+                    for y in (14 - r, 14 + r):
+                        a.hline(x + dx, x + dx + 1, y, "N")
     elif name == "music":
         # two beamed notes, navy with a black outline
         n = Art(28, 28)
@@ -929,7 +986,8 @@ switch {{ background-color: #ffffff; background-image: none; {SUNKEN} }}
 switch:checked {{ background-color: #000080; }}
 switch slider {{ background-color: #c0c0c0; background-image: none; {RAISED} }}
 notebook > header tab {{ background-color: #c0c0c0; {RAISED} border-bottom: none; margin: 0 1px; }}
-notebook > header tab:checked {{ background-color: #c0c0c0; padding-bottom: 6px; }}
+notebook > header tab:checked {{ background-color: #c0c0c0; background-image: linear-gradient(#000080, #000080);
+  background-size: 100% 3px; background-position: 0 0; background-repeat: no-repeat; padding-bottom: 6px; }}
 notebook > stack {{ background-color: #c0c0c0; }}
 scrollbar {{
   -GtkScrollbar-has-backward-stepper: true; -GtkScrollbar-has-forward-stepper: true;
@@ -942,6 +1000,7 @@ scrollbar button {{ min-width: 14px; min-height: 14px; padding: 0; {RAISED} }}
 scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider {{ min-width: 6px; min-height: 6px; }}
 progressbar trough {{ background-color: #ffffff; {SUNKEN} min-height: 14px; }}
 progressbar progress {{ background-color: #000080; background-image: none; border: none; min-height: 10px; }}
+levelbar block.filled {{ background-color: #000080; background-image: none; border-color: #000080; }}
 scale trough {{ background-color: #ffffff; {SUNKEN} }}
 scale highlight {{ background-color: #000080; background-image: none; }}
 scale slider {{ background-color: #c0c0c0; background-image: none; {RAISED} min-width: 10px; min-height: 18px; }}
@@ -1005,6 +1064,8 @@ def main(out):
     from handtop_theme import schema as S
     for u in S.UPDATE_BADGES:
         save(update_badge(u.endswith("failed")).centred(), f"icons/taskbar/{u}.png")
+    for s in S.SOUND:
+        save(sound(s), f"icons/taskbar/sound-{s}.png")
     for w in S.WIFI:
         save(wifi(w), f"icons/tray/{w}.png")
     for b in S.BLUETOOTH:

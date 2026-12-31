@@ -19,6 +19,8 @@ textview text selection, entry selection, menuitem:hover, modelbutton:hover {
 row:selected label, menuitem:hover label { color: #ffffff; }
 check:checked, radio:checked, switch:checked { background-image: none; background-color: #e8321d; border-color: #e8321d; }
 progressbar progress, scale highlight { background-image: none; background-color: #e8321d; border-color: #e8321d; }
+levelbar block.filled { background-image: none; background-color: #e8321d; border-color: #e8321d; }
+notebook > header tab:checked { box-shadow: inset 0 -3px #e8321d; }
 headerbar { background-image: none; background-color: #111111; color: #ffffff; box-shadow: none; }
 headerbar .title, headerbar .subtitle { color: #ffffff; }   /* not every label: buttons keep theirs */
 headerbar button { color: #111111; }                          /* white button, black text */

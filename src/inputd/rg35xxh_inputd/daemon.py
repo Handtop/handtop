@@ -1344,6 +1344,9 @@ class Daemon:
                     return
             step = f"{abs(n) * self.VOLUME_STEP}%{'+' if n > 0 else '-'}"
             try:
+                if n > 0:                # turning it up unmutes, as on a phone (and in the Sound app)
+                    subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
                 subprocess.run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
                 out = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True,

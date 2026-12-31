@@ -92,6 +92,7 @@ LAST_DISPLAY = os.path.join(RUN, "rg35xxh-last-display.json")  # the display in 
 POWER_EVENTS = (("the charger", "/run/rg35xxh-charger-changed"), ("sleep", "/run/handtop-resumed"))
 DROP_WINDOW = 5.0                                              # s after such an event a display may drop
 RETURN_WINDOW = 10.0                                           # s it then has to come back
+HDMI_SOUND = "/proc/asound/HDMI"                               # the sound card of build/06f-hdmi-audio.sh
 LOG = os.path.join(os.path.expanduser("~/.local/state/session"), "display.log")
 LOG_MAX = 256 * 1024
 CONFIRM = 15.0                                                 # s before a tested mode switches back
@@ -486,6 +487,17 @@ def back_within(seconds):
     return False
 
 
+def sound(event):
+    """Tell Sound that a display came or went, if this card has HDMI sound at all."""
+    if not os.path.exists(HDMI_SOUND):
+        return
+    try:
+        subprocess.Popen(["/usr/local/bin/handtop-sound", event], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        log(f"  handtop-sound: {e}")
+
+
 def connected():
     """kanshi: a display was connected."""
     outs = outputs()
@@ -497,6 +509,7 @@ def connected():
     cause = returning(ext)
     if ext:
         write_last_display(key=monitor_key(ext), seen=boot_time(), gone=None, cause=None)
+    sound("display-connected")
     if cause:
         apply(why=f"same display back after {cause}")
         return
@@ -1631,8 +1644,11 @@ def main(argv):
         docked = handheld and was_docked()
         apply(why="kanshi: handheld only" if handheld else "apply")
         # No toast for a display that drops with the charger or in sleep and is back at once.
-        if docked and not (cause and back_within(4)):
-            notify_later("Monitor disconnected  ·  back to the handheld screen", delay=0.5, ms=4000)
+        # Its sound stays on, too.
+        if handheld and not (cause and back_within(4)):
+            sound("display-gone")
+            if docked:
+                notify_later("Monitor disconnected  ·  back to the handheld screen", delay=0.5, ms=4000)
     elif cmd == "connected":                      # kanshi: HDMI connected
         connected()
     elif cmd == "pick":

@@ -1443,7 +1443,8 @@ def test_macro_volume_steps_do_not_block_and_are_added_up(monkeypatch, tmp_path)
     d._macro_toggle("Audio")
     assert calls == [] and len(started) == 1        # the input loop ran no wpctl itself
     started[0]()                                    # the worker thread
-    assert calls[0][-1] == "100%+" and len(calls) == 2    # one set-volume, one get-volume
+    assert [c[1] for c in calls] == ["set-mute", "set-volume", "get-volume"]    # one of each
+    assert calls[0][-1] == "0" and calls[1][-1] == "100%+"
     assert daemon.Daemon._vol_busy is False
 
 

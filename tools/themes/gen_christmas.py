@@ -24,6 +24,7 @@ from wallpapers import save_variants
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_glass import V, centred, centred_in  # noqa: E402  (drawing helpers only)
+import sound_glyphs  # noqa: E402
 
 NIGHT = (19, 26, 44)          # bg
 PANEL = (14, 20, 36)          # taskbar
@@ -201,6 +202,11 @@ def bluetooth(state):
     return img
 
 
+def sound(name):
+    """sound-<name>: where sound plays now (the taskbar button)."""
+    return sound_glyphs.taskbar(V(23, 23), name, CREAM, GOLD, DIM, RED_LIGHT)
+
+
 def update_badge(failed=False):
     """The Update app's badge: a cream tray with a gold arrow (ready), or a red disc with a cream "!"
     (the last update failed)."""
@@ -272,6 +278,8 @@ def app_glyph(name, w=3.0):
     elif name == "videos":                                         # a screen with a gold play
         v.rrect(7, 12, 49, 44, 4, outline=C, width=w)
         v.poly([(23, 20), (23, 36), (37, 28)], G)
+    elif name == "sound":                                          # a loudspeaker with two waves
+        sound_glyphs.speaker(v, C, G, 2, 4.6, 5.0, 2.03, w)
     elif name == "music":                                          # two notes on one beam
         v.ellipse(10, 34, 22, 44, fill=C)
         v.ellipse(30, 30, 42, 40, fill=G)
@@ -552,6 +560,8 @@ treeview.view:selected, .view:selected, iconview:selected, row:selected, placess
 textview text selection, entry selection {{ background-color: {FR}; color: {CR}; }}
 check:checked, radio:checked, switch:checked {{ background-image: none; background-color: {GD}; border-color: {GD}; color: {DARK_TEXT}; }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {GD}; border-color: {GD}; }}
+levelbar block.filled {{ background-image: none; background-color: {GD}; border-color: {GD}; }}
+notebook > header tab:checked {{ box-shadow: inset 0 -3px {GD}; }}
 headerbar {{ background-image: none; background-color: {FR}; box-shadow: none; }}
 headerbar .title, headerbar .subtitle {{ color: {CR}; }}   /* not every label: buttons keep theirs */
 """,
@@ -583,6 +593,8 @@ def main(out):
                     save(battery(n, ch, low, sv), f"icons/taskbar/{name}.png")
     for u in S.UPDATE_BADGES:
         save(update_badge(u.endswith("failed")), f"icons/taskbar/{u}.png")
+    for w in S.SOUND:
+        save(sound(w), f"icons/taskbar/sound-{w}.png")
     for w_ in S.WIFI:
         save(wifi(w_), f"icons/tray/{w_}.png")
     for b in S.BLUETOOTH:

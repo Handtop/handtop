@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- **Sound: a new app for everything you hear.** Choose where sound plays, set the volume, use a microphone and set the volume of each app. Connect headphones and sound moves to them; disconnect them and it comes back. **TVs and monitors play sound over HDMI now:** Handtop asks once for each new one. A small notification says where sound plays whenever that changes. The new button left of the battery shows it too, with the speaker's volume, and opens the app. **Mono sound** plays left and right on both sides, for one earbud or one ear, and **Around you** lets you hear footsteps circle you. More in the [Sound guide](docs/apps/sound.md).
 - **HDMI: the picture comes back by itself.** When a display drops for a moment because you pulled the charger or the handheld woke up, Handtop puts the picture back as it was, without opening the Display app. Plugging a display in yourself still opens it. More in the [Display guide](docs/apps/display.md)
 - **Bluetooth headset microphones work.** Start a recording or a call in an app and the headset switches to its call mode by itself, and back to music quality about two seconds after the app stops. While the microphone is on, everything in the headset sounds like a phone call: Bluetooth headsets can't do both ([#78](https://github.com/Handtop/handtop/issues/78))
-- **Fixes:** a display that dropped and returned while the Display app was open could stay without a layout, wallpaper and the right pointer speed.
-- **For builders:** `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). Its output stays off for now. `build/06g-rfcomm.sh` builds the kernel's RFCOMM module for headset microphones.
+- **Safer volumes.** Headphones and headsets you use for the first time start at 40 % instead of 100 %. A Bluetooth headset keeps its volume when an app turns its microphone on; before, it could jump to 100 %. When you plug headphones in or pull them out, nothing plays for a moment at the other output's volume.
+- **Fixes:** the mute key on a connected keyboard no longer stops music and videos; they go on silently. Vol+ unmutes; before, the bar stayed at 0. Bluetooth notifications show names in every language, and "’" as in "Kim’s AirPods", instead of codes. A display that dropped and returned while the Display app was open could stay without a layout, wallpaper and the right pointer speed.
+- **Themes:** level bars and the open tab have the theme's own colour in Glass, Signal, Christmas, Pocket and Retro, in Controls too. A theme can bring its own Sound icons ([docs/theme-format.md](docs/theme-format.md)).
+- **For builders:** `docs/notifications.md` has the rules for notifications. `build/06f-hdmi-audio.sh` builds the H700's HDMI sound driver as three modules ([docs/kernel.md](docs/kernel.md)). `build/06g-rfcomm.sh` builds the kernel's RFCOMM module for headset microphones.
 
 ## v0.6.5
 Controls draws every handheld, the Update offer and release notes read better, and the Reporter can include your previous session's logs.

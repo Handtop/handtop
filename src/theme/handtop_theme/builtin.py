@@ -25,7 +25,7 @@ _APP_FILES = {"theme": "app-theme", "external-controller": "app-external-control
               "display": "app-display", "enable-ssh": "app-ssh", "recenter-sticks": "app-recenter",
               "controls": "app-controls", "videos": "app-videos", "music": "app-music",
               "update": "app-update", "reporter": "app-reporter", "datetime": "app-datetime",
-              "doom": "app-doom"}
+              "doom": "app-doom", "sound": "app-sound"}
 
 
 def sources(repo, light):
@@ -37,7 +37,7 @@ def sources(repo, light):
     out["taskbar/power"] = j(_I, f"panel-power{sfx}.png")
     for slot in S.IMAGE_SLOTS:
         group, name = slot.split("/")
-        if group == "taskbar" and name.startswith("update"):
+        if group == "taskbar" and name.startswith(("update", "sound-")):
             out[slot] = j(_I, f"{name}{sfx}.png")
         elif group == "taskbar" and name.startswith(("inputmode-", "battery")):
             if "-shake" in name:

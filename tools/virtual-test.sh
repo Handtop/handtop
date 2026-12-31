@@ -206,6 +206,7 @@ VIEWS = {
     "reporter": (("reporter", "handtop-report"),),
     "doom": (("doom", "handtop-doom", "--preview", "installed"),),
     "doom-missing": (("doom-missing", "handtop-doom", "--preview", "missing"),),
+    "sound": (("sound", "handtop-sound", "--preview", "display"),),
     # Open the fixed-time home preview last. Check the other two windows too.
     "datetime": (("datetime-cities", "handtop-datetime", "--preview", "cities"),
                  ("datetime-regions", "handtop-datetime", "--preview", "regions"),

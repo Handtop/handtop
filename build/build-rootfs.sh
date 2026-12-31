@@ -28,6 +28,7 @@ bash ./07g-profiles.sh
 bash ./07h-reporter.sh
 bash ./07i-datetime.sh
 bash ./07j-doom.sh
+bash ./07k-sound.sh
 bash ./08-input.sh
 bash ./09-services.sh
 bash ./09b-packages.sh

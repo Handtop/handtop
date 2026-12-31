@@ -5,7 +5,7 @@
   "height": 32,
   "spacing": 4,
   "modules-left": ["custom/apps", "wlr/taskbar"],
-  "modules-right": ["image#update", "image#inputmode", "image#bluetooth", "tray", "image#battery", "battery", "clock", "custom/power"],
+  "modules-right": ["image#update", "image#inputmode", "image#bluetooth", "tray", "image#sound", "image#battery", "battery", "clock", "custom/power"],
 
   // Apps / power: text-free pixel icons as CSS backgrounds (panel-apps.png, panel-power[-light].png)
   "custom/apps":  { "format": "Apps", "tooltip": false, "on-click": "rg35xxh-drawer" },
@@ -27,6 +27,11 @@
   // Bluetooth: own icon instead of blueman's tray (rg35xxh-bluetooth; --watch sends signal 10)
   "image#bluetooth": { "exec": "rg35xxh-bluetooth", "size": 23, "interval": 60, "signal": 10,
                        "on-click": "rg35xxh-bluetooth --manager", "tooltip": false },
+
+  // Sound: where it plays now, the speaker's volume in steps, muted (handtop-sound-status; its
+  // --watch sends signal 12)
+  "image#sound": { "exec": "handtop-sound-status", "size": 23, "interval": 60, "signal": 12,
+                   "on-click": "handtop-sound", "tooltip": false },
 
   "wlr/taskbar": {
     "format": "{icon}",

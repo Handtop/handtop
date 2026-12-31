@@ -254,6 +254,41 @@ def wifi(name):
     return p
 
 
+def sound(name):
+    """sound-<name>: where sound plays now (the taskbar button)."""
+    p = P(23, 23)
+    if name.startswith("speaker") or name == "muted":
+        s = "c" if name == "muted" else "a"
+        p.rect(2, 9, 4, 13, s)
+        for i in range(6):
+            p.rect(5 + i, 8 - i, 5 + i, 14 + i, s)
+        waves = {"speaker": 2, "speaker-medium": 1}.get(name, 0)
+        if waves:
+            p.rect(14, 9, 15, 13, "a")
+            p.rect(13, 8, 14, 8, "a"); p.rect(13, 14, 14, 14, "a")
+        if waves == 2:
+            p.rect(19, 8, 20, 14, "a")
+            p.rect(18, 6, 19, 7, "a"); p.rect(18, 15, 19, 16, "a")
+            p.rect(17, 4, 18, 5, "a"); p.rect(17, 17, 18, 18, "a")
+        if name == "muted":
+            for i in range(6):
+                p.rect(14 + i, 8 + i, 15 + i, 8 + i, "a")
+                p.rect(14 + i, 13 - i, 15 + i, 13 - i, "a")
+    elif name == "display":
+        p.box(1, 3, 21, 16, "a", 2)
+        p.rect(10, 17, 12, 18, "a"); p.rect(6, 19, 16, 19, "a")
+        p.rect(6, 9, 7, 10, "a"); p.rect(8, 8, 8, 11, "a"); p.rect(9, 7, 9, 12, "a")
+        p.rect(12, 8, 12, 11, "a"); p.rect(15, 7, 15, 12, "a")
+    else:                                                          # no colours here: Bluetooth gets its rune
+        p.rect(8, 2, 14, 3, "a")
+        for x0, x1, y0, y1 in ((6, 7, 3, 4), (4, 5, 4, 6), (3, 4, 6, 12)):
+            p.rect(x0, y0, x1, y1, "a"); p.rect(22 - x1, y0, 22 - x0, y1, "a")
+        p.rect(2, 12, 5, 18, "a"); p.rect(17, 12, 20, 18, "a")
+        if name == "bluetooth":
+            bt_rune(p, 9, 8, "a")
+    return p
+
+
 def update_badge(failed=False):
     """The Update app's taskbar badge: a parcel, with an arrow going in (downloaded / installs at
     restart) or a "!" sign (the last update failed)."""
@@ -481,6 +516,9 @@ MINI = {
     "datetime": ["___dddddd___", "__ddbbbbdd__", "_ddbbbbbbdd_", "_dbbbddbbbd_",
                  "dbbbbddbbbbd", "dbbbbddbbbbd", "dbbbbddddbbd", "dbbbbbbbdbbd",
                  "_dbbbbbbbbd_", "_ddbbbbbbdd_", "__ddbbbbdd__", "___dddddd___"],
+    "sound": ["_____d______", "____dd____d_", "___dbd_____d", "dddbbd_d___d", "dbbbbd__d__d",
+              "dbbbbd__d__d", "dbbbbd__d__d", "dbbbbd__d__d", "dddbbd_d___d", "___dbd_____d",
+              "____dd____d_", "_____d______"],
     "blueman": ["_____d______", "_____dd_____", "_____d_d____", "__d__d__d___", "___d_d_d____",
                 "____ddd_____", "_____d______", "____ddd_____", "___d_d_d____", "__d__d__d___",
                 "_____d_d____", "_____dd_____"],
@@ -758,6 +796,10 @@ scrollbar {{ background-color: {H["b"]}; border: none; }}
 scrollbar slider {{ background-color: {H["c"]}; border: 2px solid {H["b"]}; min-width: 8px; min-height: 8px; }}
 progressbar trough, scale trough {{ background-image: none; background-color: {H["b"]}; {BD} }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {H["d"]}; border: none; }}
+levelbar block.filled {{ background-image: none; background-color: {H["d"]}; border-color: {H["d"]}; }}
+levelbar block.empty {{ background-image: none; background-color: {H["b"]}; border-color: {H["c"]}; }}
+notebook > header tab:checked {{ box-shadow: inset 0 -4px {H["d"]}; }}
+.sound-notice {{ background-color: {H["b"]}; border-color: {H["d"]}; }}
 scale slider {{ background-image: none; background-color: {H["a"]}; {BD} }}
 tooltip, tooltip.background {{ background-color: {H["d"]}; color: {H["a"]}; border: none; }}
 tooltip * {{ color: {H["a"]}; }}
@@ -791,6 +833,8 @@ def main(out):
                     save(battery(n, ch, low, sv).rgba(), f"icons/taskbar/{name}.png")
     for u in S.UPDATE_BADGES:
         save(update_badge(u.endswith("failed")).rgba(), f"icons/taskbar/{u}.png")
+    for s in S.SOUND:
+        save(sound(s).rgba(), f"icons/taskbar/sound-{s}.png")
     for w in S.WIFI:
         save(wifi(w).rgba(), f"icons/tray/{w}.png")
     for b in S.BLUETOOTH:

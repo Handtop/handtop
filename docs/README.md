@@ -29,6 +29,7 @@ How Handtop works on the RG35XX H. One document per app or background service; g
 | [apps/controls.md](apps/controls.md) | Controls: buttons, pointer, scrolling, sticks, vibration, timing, combinations, macros (with recording), profiles; the trial countdown and the boot-partition rescue |
 | [apps/external-controller.md](apps/external-controller.md) | External Controller: the handheld as a Bluetooth (Xbox), USB (Xbox 360) or Nintendo Switch game controller, status screen |
 | [apps/display.md](apps/display.md) | External display (mini HDMI) and the Display app: layouts, resolution, refresh rate |
+| [apps/sound.md](apps/sound.md) | Sound: outputs, microphones, volume per app; what moves sound to headphones and displays |
 | [apps/datetime.md](apps/datetime.md) | Date & time: timezone, clock sync and setup from Windows |
 | [apps/doom.md](apps/doom.md) | Doom hub, Freedoom, controller setup and adding your own game data |
 | [apps/videos.md](apps/videos.md) | Videos app and the video player (mpv): themed controls, buttons, resume, thumbnails |
@@ -66,6 +67,7 @@ How Handtop works on the RG35XX H. One document per app or background service; g
 |---|---|
 | [architecture.md](architecture.md) | Overall approach: ROCKNIX hardware layer + Debian userspace |
 | [desktop.md](desktop.md) | Desktop environment (labwc, Waybar, drawer), app list, browser choice, memory |
+| [notifications.md](notifications.md) | **Rules for notifications**: who shows one, when, what it says, questions, what it may cost; the list of all of them |
 | [hardware.md](hardware.md) | Device facts verified from the ROCKNIX device tree; Wi-Fi power save |
 | [boot-method.md](boot-method.md) | How the Debian root filesystem is booted with ROCKNIX's kernel; charging while off |
 | [kernel.md](kernel.md) | Everything Handtop changes at kernel level compared with ROCKNIX: boot command line, device tree, added / new / replaced modules (incl. the rumble freeze fix) |

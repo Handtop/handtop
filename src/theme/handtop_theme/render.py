@@ -37,7 +37,7 @@ class _RenderVersion:
     def __str__(self):
         # The session stamp also expires when the card moves to a different screen.
         width, height = screen_size()
-        return f"10/{width}x{height}"
+        return f"11/{width}x{height}"
 
 
 RENDER_VERSION = _RenderVersion()
@@ -107,6 +107,7 @@ window#waybar {{ background: {c('bg')}; color: {c('fg')}; border-top: {t.borders
 #image.inputmode {{ padding: 0 0 0 8px; margin-top: 1px; }}
 #image.update {{ padding: 0 0 0 8px; margin-top: 1px; }}       /* the Update badge, when shown */
 #image.bluetooth {{ padding: 0 0 0 8px; margin-top: 1px; }}   /* centres the 23 px icon in the 31 px under the border */
+#image.sound {{ padding: 0; margin-top: 1px; }}   /* the tray to its left brings the gap */
 #battery.warning {{ color: {c('warn')}; }}
 #battery.critical {{ color: {c('critical')}; }}
 """ + _extra_css(t, "taskbar")

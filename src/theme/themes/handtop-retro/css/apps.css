@@ -43,7 +43,8 @@ switch { background-color: #ffffff; background-image: none; border: 1px solid; b
 switch:checked { background-color: #000080; }
 switch slider { background-color: #c0c0c0; background-image: none; border: 1px solid; border-color: #ffffff #000000 #000000 #ffffff; box-shadow: inset -1px -1px #808080, inset 1px 1px #dfdfdf; }
 notebook > header tab { background-color: #c0c0c0; border: 1px solid; border-color: #ffffff #000000 #000000 #ffffff; box-shadow: inset -1px -1px #808080, inset 1px 1px #dfdfdf; border-bottom: none; margin: 0 1px; }
-notebook > header tab:checked { background-color: #c0c0c0; padding-bottom: 6px; }
+notebook > header tab:checked { background-color: #c0c0c0; background-image: linear-gradient(#000080, #000080);
+  background-size: 100% 3px; background-position: 0 0; background-repeat: no-repeat; padding-bottom: 6px; }
 notebook > stack { background-color: #c0c0c0; }
 scrollbar {
   -GtkScrollbar-has-backward-stepper: true; -GtkScrollbar-has-forward-stepper: true;
@@ -56,6 +57,7 @@ scrollbar button { min-width: 14px; min-height: 14px; padding: 0; border: 1px so
 scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider { min-width: 6px; min-height: 6px; }
 progressbar trough { background-color: #ffffff; border: 1px solid; border-color: #808080 #ffffff #ffffff #808080; box-shadow: inset 1px 1px #000000, inset -1px -1px #dfdfdf; min-height: 14px; }
 progressbar progress { background-color: #000080; background-image: none; border: none; min-height: 10px; }
+levelbar block.filled { background-color: #000080; background-image: none; border-color: #000080; }
 scale trough { background-color: #ffffff; border: 1px solid; border-color: #808080 #ffffff #ffffff #808080; box-shadow: inset 1px 1px #000000, inset -1px -1px #dfdfdf; }
 scale highlight { background-color: #000080; background-image: none; }
 scale slider { background-color: #c0c0c0; background-image: none; border: 1px solid; border-color: #ffffff #000000 #000000 #ffffff; box-shadow: inset -1px -1px #808080, inset 1px 1px #dfdfdf; min-width: 10px; min-height: 18px; }

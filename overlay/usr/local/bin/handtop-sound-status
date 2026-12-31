@@ -1,0 +1,63 @@
+#!/bin/sh
+# Sound on the taskbar, and its notifications (docs/apps/sound.md).
+#   handtop-sound-status           Waybar image module "image#sound": prints the icon for the output in use
+#   handtop-sound-status --watch   started by the labwc autostart: follows the metadata "handtop-sound"
+#                                  (handtop-status.lua), tells Waybar to redraw the icon and lets
+#                                  handtop-sound show a notification when sound moved
+R="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+NOW=$R/handtop-sound-now               # "<kind> <muted> <level>", written by --watch
+FOLLOW=$R/handtop-sound-follow         # "<wireplumber's pid> <pw-metadata's pid>"
+SIG=12                                 # Waybar "signal" of image#sound
+icons="${XDG_STATE_HOME:-$HOME/.local/state}/rg35xxh/theme/icons"
+[ -d "$icons" ] || icons=/usr/local/share/rg35xxh/icons
+
+# Only a Waybar that has been up for >= 3 s, as in rg35xxh-bluetooth.
+refresh() {
+  for pid in $(pidof waybar); do
+    age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')
+    [ "${age:-0}" -ge 3 ] && env kill -RTMIN+$SIG "$pid" 2>/dev/null
+  done
+  return 0
+}
+
+if [ "${1:-}" != --watch ]; then
+  # A follower doesn't notice that WirePlumber was restarted: end it, --watch starts a new one.
+  if read -r wp follower 2>/dev/null < "$FOLLOW" && [ -n "$follower" ] \
+     && [ "$wp" != "$(pidof -s wireplumber)" ] && [ "$(cat "/proc/$follower/comm" 2>/dev/null)" = pw-metadata ]; then
+    kill "$follower" 2>/dev/null
+  fi
+  kind=speaker muted=0 level=3
+  read -r kind muted level 2>/dev/null < "$NOW"
+  case "$kind" in headphones|display|bluetooth) ;; usb) kind=headphones ;; *) kind=speaker ;; esac
+  # Only the speaker shows the volume: no wave up to 30 %, one up to 70 %, two above.
+  [ "$kind" = speaker ] && case "$level" in 1) kind=speaker-low ;; 2) kind=speaker-medium ;; esac
+  if [ "$muted" = 1 ] || [ "$level" = 0 ]; then kind=muted; fi      # 0 % is as silent
+  echo "$icons/sound-$kind.png"
+  exit 0
+fi
+
+quiet=--quiet                          # what is there at login is no news
+( sleep 8; : > "$R/handtop-sound-ready" ) &
+rm -f "$R/handtop-sound-ready" "$R/handtop-sound-last.json"
+kind=speaker muted=0 level=3
+while :; do
+  fifo=$R/handtop-sound.fifo
+  rm -f "$fifo"; mkfifo -m 600 "$fifo" || exit 1
+  pw-metadata -n handtop-sound -m > "$fifo" 2>/dev/null &
+  echo "$(pidof -s wireplumber) $!" > "$FOLLOW"
+  while read -r line; do
+    [ -e "$R/handtop-sound-ready" ] && quiet=
+    value=${line#*value:\'}; value=${value%\' type:*}
+    case "$line" in
+      *"key:'output'"*) kind=${value%% *} ;;
+      *"key:'muted'"*) muted=$value ;;
+      *"key:'level'"*) level=$value ;;
+      *"key:'recording'"*) ;;
+      *) continue ;;
+    esac
+    echo "$kind $muted $level" > "$NOW"
+    refresh
+    case "$line" in *"key:'muted'"*|*"key:'level'"*) ;; *) handtop-sound changed $quiet ;; esac
+  done < "$fifo"
+  sleep 2                              # PipeWire or WirePlumber was restarted
+done

@@ -31,6 +31,7 @@ chmod 0440 "$ROOTFS"/etc/sudoers.d/rg35xxh-*
 "$TOP/build/07f-update-app.sh" >/dev/null
 "$TOP/build/07i-datetime.sh" >/dev/null
 "$TOP/build/07j-doom.sh" >/dev/null
+"$TOP/build/07k-sound.sh" >/dev/null
 
 echo "== release 1"
 HANDTOP_FFMPEG_PKGS="$SRC_WORK/pkg-ffmpeg" "$TOP/build/09b-packages.sh"

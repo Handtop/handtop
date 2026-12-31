@@ -81,6 +81,17 @@ python3 -m pytest -q -p no:cacheprovider src/bootsplash/tests || bad "pytest (sr
 # handtop-seasonal: skips itself without the Wayland development files (wayland-scanner, pkg-config)
 python3 -m pytest -q -p no:cacheprovider src/seasonal/tests || bad "pytest (src/seasonal)"
 
+# ---- Sound: PipeWire's state, displays, levels; the window's own rules need a display
+step "Sound tests"
+PYTHONPATH=src/sound python3 -m pytest -q -p no:cacheprovider src/sound/tests --ignore=src/sound/tests/test_app.py \
+  || bad "pytest (src/sound)"
+if command -v xvfb-run >/dev/null && /usr/bin/python3 -c 'import gi, pytest; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
+  PYTHONPATH=src/sound GDK_BACKEND=x11 GSETTINGS_BACKEND=memory xvfb-run -a /usr/bin/python3 -m pytest -q \
+    -p no:cacheprovider src/sound/tests/test_app.py || bad "pytest (Sound window)"
+else
+  echo "Xvfb or GTK 3 with pytest missing: the Sound window's tests skipped"
+fi
+
 # ---- app drawer: real GTK tile and viewport geometry under Xvfb
 if command -v xvfb-run >/dev/null && /usr/bin/python3 -c 'import gi, pytest; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
   GDK_BACKEND=x11 GSETTINGS_BACKEND=memory xvfb-run -a /usr/bin/python3 -m pytest -q -p no:cacheprovider \

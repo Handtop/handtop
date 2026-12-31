@@ -622,7 +622,7 @@ def test_test_button_keep_does_not_close(monkeypatch):
 @pytest.fixture
 def hotplug(monkeypatch, tmp_path):
     """The kanshi hooks with a fake clock, power events and display."""
-    box = SimpleNamespace(now=1000.0, outs={}, applied=[], pickers=[], toasts=[], picker=None, tmp=tmp_path)
+    box = SimpleNamespace(now=1000.0, sound=[], outs={}, applied=[], pickers=[], toasts=[], picker=None, tmp=tmp_path)
     box.event = lambda name: (tmp_path / name).write_text(f"{box.now:.2f}\n")
     box.plug = lambda serial="01": box.outs.update({"HDMI-A-1": monitor(1920, 1080) | {"serial": serial}})
     box.unplug = lambda: box.outs.pop("HDMI-A-1", None)
@@ -637,11 +637,13 @@ def hotplug(monkeypatch, tmp_path):
     monkeypatch.setattr(display, "picker_running", lambda: box.picker)
     monkeypatch.setattr(display, "notify_later", lambda text, **kw: box.toasts.append(text))
     monkeypatch.setattr(display.subprocess, "Popen", lambda args, **kw: box.pickers.append(args[1:]))
+    monkeypatch.setattr(display, "sound", lambda event: box.sound.append(event))
     box.outs[display.INTERNAL] = handheld()
     box.plug()
     box.run("connected")
     assert box.pickers == [["pick", "--auto"]] and box.applied == []
     box.pickers.clear()
+    box.sound.clear()
     box.now += 100
     return box
 
@@ -666,6 +668,7 @@ def test_drop_seen_by_kanshi_is_silent_too(hotplug, monkeypatch, event):
     hotplug.run("connected")
     assert hotplug.pickers == [] and hotplug.toasts == []
     assert [a.split(" ")[0] for a in hotplug.applied] == ["kanshi:", "same"]
+    assert hotplug.sound == ["display-connected"]          # its sound was never switched off
     assert display.last_display()["gone"] is None
 
 
@@ -708,6 +711,7 @@ def test_display_that_stays_away_gets_its_toast_and_later_the_picker(hotplug):
     hotplug.unplug()
     hotplug.run("apply")
     assert len(hotplug.toasts) == 1            # after waiting for it
+    assert hotplug.sound == ["display-gone"]
     hotplug.now += 30
     hotplug.plug()
     hotplug.run("connected")
@@ -752,3 +756,20 @@ def test_open_picker_is_not_disturbed(hotplug):
     hotplug.event("charger")
     hotplug.run("connected")
     assert hotplug.pickers == [] and hotplug.applied == []
+
+
+def test_login_without_a_display_switches_its_sound_off_and_says_nothing(hotplug, monkeypatch):
+    monkeypatch.setenv("LABWC_PID", "next-session")
+    hotplug.unplug()
+    hotplug.run("apply")
+    assert hotplug.sound == ["display-gone"] and hotplug.toasts == []
+
+
+def test_no_sound_helper_without_the_sound_card(monkeypatch, tmp_path):
+    started = []
+    monkeypatch.setattr(display.subprocess, "Popen", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(display, "HDMI_SOUND", str(tmp_path / "HDMI"))
+    display.sound("display-gone")
+    (tmp_path / "HDMI").mkdir()
+    display.sound("display-gone")
+    assert started == [["/usr/local/bin/handtop-sound", "display-gone"]]

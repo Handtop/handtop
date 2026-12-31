@@ -49,7 +49,9 @@ bt_toast() {
     [ "$(busctl get-property org.bluez "$path" org.bluez.Device1 Connected 2>/dev/null)" = "b $want" ] \
       || { [ "$want" = false ] && [ -z "$(busctl get-property org.bluez "$path" org.bluez.Device1 Connected 2>/dev/null)" ]; } \
       || exit 0                            # changed back (or, disconnected: device removed is fine)
-    name=$(busctl get-property org.bluez "$path" org.bluez.Device1 Alias 2>/dev/null | sed 's/^s "//; s/"$//')
+    # (busctl prints anything but plain English letters as codes, "\\342\\200\\231" for the ’ in "Kim’s")
+    mac=$(echo "${path##*/dev_}" | tr _ :)
+    name=$(bluetoothctl info "$mac" 2>/dev/null | sed -n 's/^[[:space:]]*Alias: //p')
     notify-send -a Bluetooth -t 4000 "${name:-Bluetooth device} $what" 2>/dev/null
   ) &
   return 0

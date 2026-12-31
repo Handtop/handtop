@@ -21,6 +21,7 @@ from wallpapers import save_variants
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_glass import V, VSharp, centred, centred_in  # noqa: E402  (drawing helpers only)
+import sound_glyphs  # noqa: E402
 
 INK = (17, 17, 17)
 RED = (232, 50, 29)
@@ -162,6 +163,11 @@ def bluetooth(state):
     return img
 
 
+def sound(name):
+    """sound-<name>: where sound plays now (the taskbar button)."""
+    return sound_glyphs.taskbar(V(23, 23), name, INK, RED, GREY, RED)
+
+
 def update_badge(failed=False):
     """The Update app's taskbar badge: the black tray with the red arrow (downloaded / installs at
     restart), or with a red square holding a white "!" (the last update failed)."""
@@ -291,6 +297,8 @@ def app_glyph(name, w=3.2):
         v.line([(22, 46), (34, 46)], w, INK)
         v.rrect(25.5, 13, 30.5, 26, 0, fill=RED)
         v.rrect(25.5, 29, 30.5, 34, 0, fill=RED)
+    elif name == "sound":                                          # a loudspeaker with two waves
+        sound_glyphs.speaker(v, INK, RED, 2, 4.6, 5.0, 2.03, w)
     elif name == "music":                                          # two notes on one beam, one red head
         v.rrect(12, 33, 22, 42, 0, fill=INK)
         v.rrect(32, 29, 42, 38, 0, fill=RED)
@@ -498,6 +506,8 @@ textview text selection, entry selection, menuitem:hover, modelbutton:hover {{
 row:selected label, menuitem:hover label {{ color: {W}; }}
 check:checked, radio:checked, switch:checked {{ background-image: none; background-color: {R}; border-color: {R}; }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {R}; border-color: {R}; }}
+levelbar block.filled {{ background-image: none; background-color: {R}; border-color: {R}; }}
+notebook > header tab:checked {{ box-shadow: inset 0 -3px {R}; }}
 headerbar {{ background-image: none; background-color: {I}; color: {W}; box-shadow: none; }}
 headerbar .title, headerbar .subtitle {{ color: {W}; }}   /* not every label: buttons keep theirs */
 headerbar button {{ color: {I}; }}                          /* white button, black text */
@@ -530,6 +540,8 @@ def main(out):
                     save(battery(n, ch, low, sv), f"icons/taskbar/{name}.png")
     for u in S.UPDATE_BADGES:
         save(update_badge(u.endswith("failed")), f"icons/taskbar/{u}.png")
+    for w in S.SOUND:
+        save(sound(w), f"icons/taskbar/sound-{w}.png")
     for w_ in S.WIFI:
         save(wifi(w_), f"icons/tray/{w_}.png")
     for b in S.BLUETOOTH:

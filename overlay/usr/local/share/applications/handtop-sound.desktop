@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sound
+Comment=Choose where sound plays, the microphone and the volume of each app
+Exec=handtop-sound
+Icon=handtop-sound
+Terminal=false
+Categories=Settings;AudioVideo;

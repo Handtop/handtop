@@ -13,5 +13,6 @@ window#waybar { background: #1a1e26; color: #e8eaee; border-top: 1px solid #333a
 #battery { padding: 0; }
 #image.inputmode { padding: 0 0 0 8px; margin-top: 1px; }
 #image.bluetooth { padding: 0 0 0 8px; margin-top: 1px; }   /* centres the 23 px icon in the 31 px under the border */
+#image.sound { padding: 0; margin-top: 1px; }   /* the tray to its left brings the gap */
 #battery.warning { color: #ffcc66; }
 #battery.critical { color: #ff6b6b; }

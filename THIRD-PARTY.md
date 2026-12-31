@@ -87,6 +87,14 @@ THE SOFTWARE.
 - **Moonlight (moonlight-qt)**, GPL-3.0, from the official Moonlight repository (dl.cloudsmith.io). Source: https://github.com/moonlight-stream/moonlight-qt
 - **Tailscale**, BSD-3-Clause, from the official repository (pkgs.tailscale.com). Source: https://github.com/tailscale/tailscale
 
+## Head measurements in the Sound app's test sound
+
+`overlay/usr/local/share/handtop/sounds/around.ogg` ("Around you") was made with the KEMAR dummy-head
+measurements by Bill Gardner and Keith Martin, MIT Media Lab, copyright 1994 by the MIT Media Laboratory:
+"provided free with no restrictions on use, provided the authors are cited when the data is used in any
+research or commercial application" (as installed by Debian's `libmysofa1`). The sound itself is this
+project's own (`tools/sound/make_around.py`).
+
 ## Thanks
 
 - ROCKNIX for the H700 kernel, U-Boot and device support this project stands on.

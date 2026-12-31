@@ -148,7 +148,8 @@ def draw(t, W, H, font="Noto Sans", own_picture=True, screen=DEFAULT_SIZE):
     cr.move_to(x, ty + 21)
     cr.show_text("12:00")
     x -= 6
-    for slot in ("taskbar/battery-4", "tray/nm-signal-100", "tray/blueman-tray", "taskbar/inputmode-desktop"):
+    for slot in ("taskbar/battery-4", "taskbar/sound-speaker", "tray/nm-signal-100", "tray/blueman-tray",
+                 "taskbar/inputmode-desktop"):
         img = _image(t, slot, cache)
         if img is None:
             continue

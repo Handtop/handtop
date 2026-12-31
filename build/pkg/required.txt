@@ -24,6 +24,11 @@ handtop-desktop    /usr/local/lib/handtop-doom/handtop_doom/*.py                
 handtop-desktop    /usr/local/share/icons/hicolor/scalable/apps/handtop-doom.png 1
 handtop-desktop    /usr/local/share/applications/org.chocolate_doom.*.desktop    5
 handtop-desktop    /usr/local/share/applications/io.github.freedoom.Phase?.desktop 2
+# Sound (07k)
+handtop-desktop    /usr/local/lib/handtop-sound/handtop_sound/*.py               6
+handtop-desktop    /usr/local/share/icons/hicolor/scalable/apps/handtop-sound.png 1
+handtop-desktop    /usr/local/share/handtop/sounds/around.ogg                   1
+handtop-core       /usr/local/share/wireplumber/scripts/handtop-*.lua           4
 # Date & time (07i)
 handtop-core       /etc/polkit-1/rules.d/50-handtop-datetime.rules             1
 handtop-desktop    /usr/local/lib/handtop-datetime/handtop_datetime/*.py         4

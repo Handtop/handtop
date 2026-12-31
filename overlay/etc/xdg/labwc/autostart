@@ -52,6 +52,7 @@ rg35xxh-themed mako >"$L/mako.log" 2>&1 &   # (a ~/.config/mako/config still win
 lxpolkit >"$L/lxpolkit.log" 2>&1 &
 nm-applet --indicator >"$L/nm-applet.log" 2>&1 &
 rg35xxh-bluetooth --watch >"$L/bluetooth.log" 2>&1 &   # taskbar Bluetooth icon (no blueman applet)
+handtop-sound-status --watch >"$L/sound.log" 2>&1 &   # says where sound plays when that changes
 # Tailscale tray icon: only once Waybar's tray host is up (tailscale systray gives up for good
 # when nobody hosts tray icons yet: no icon at all after some boots)
 command -v tailscale >/dev/null && { gdbus wait --session --timeout 30 org.kde.StatusNotifierWatcher; \

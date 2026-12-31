@@ -33,6 +33,10 @@ scrollbar { background-color: #8bac0f; border: none; }
 scrollbar slider { background-color: #306230; border: 2px solid #8bac0f; min-width: 8px; min-height: 8px; }
 progressbar trough, scale trough { background-image: none; background-color: #8bac0f; border: 2px solid #0f380f; }
 progressbar progress, scale highlight { background-image: none; background-color: #0f380f; border: none; }
+levelbar block.filled { background-image: none; background-color: #0f380f; border-color: #0f380f; }
+levelbar block.empty { background-image: none; background-color: #8bac0f; border-color: #306230; }
+notebook > header tab:checked { box-shadow: inset 0 -4px #0f380f; }
+.sound-notice { background-color: #8bac0f; border-color: #0f380f; }
 scale slider { background-image: none; background-color: #9bbc0f; border: 2px solid #0f380f; }
 tooltip, tooltip.background { background-color: #0f380f; color: #9bbc0f; border: none; }
 tooltip * { color: #9bbc0f; }

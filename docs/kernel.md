@@ -79,7 +79,7 @@ On the H616 and H700, HDMI sound goes through the audio hub, for which the mainl
 
 The modules are installed as `extra/snd_soc_sunxi_*.ko` and udev loads them at every boot through their device tree aliases, with or without a display. To start once without them, add `module_blacklist=snd_soc_sunxi_machine,snd_soc_sunxi_ahub,snd_soc_sunxi_ahub_dam` to the `APPEND` line in `extlinux/extlinux.conf` on the boot partition.
 
-The sound card is "HDMI", always the second card (the speaker's driver is built into the kernel). The driver doesn't report whether a display is connected, so WirePlumber keeps the card's profile off (`51-handtop-hdmi.conf`): no output shows until something turns it on.
+The sound card is "HDMI", always the second card (the speaker's driver is built into the kernel). The driver doesn't report whether a display is connected, so WirePlumber keeps the card's profile off (`51-handtop-hdmi.conf`): no output shows until Sound turns it on for a display that takes sound ([apps/sound.md](apps/sound.md#how-it-works)).
 
 Tested 2026-12-28 on an RG35XX H (DDR4) with the modules loaded by hand, on a monitor and a Samsung TV: right speed and pitch at 48 and 44.1 kHz, through ALSA and PipeWire, with the speaker playing at the same time, and after unplugging and plugging in again. On 2026-12-29 also after a sleep.
 

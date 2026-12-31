@@ -1,6 +1,6 @@
 # Toasts for USB and Bluetooth devices, the charger and the monitor (v0.3.9)
 
-A short notification when something is plugged in or pulled out, so it is clear the handheld saw it.
+A short notification when something is plugged in or pulled out, so it is clear the handheld saw it. The rules for all notifications: [../notifications.md](../notifications.md).
 
 | Event | Toast | Shown for |
 |---|---|---|
@@ -10,6 +10,8 @@ A short notification when something is plugged in or pulled out, so it is clear 
 | Battery full while charging | "Fully charged" + "Battery NN%. You can unplug the charger." (once per charge) | 6 s |
 | Bluetooth device connected / disconnected | `<its name> connected` / `<its name> disconnected` | 4 s |
 | Monitor unplugged | "Monitor disconnected · back to the handheld screen" | 4 s |
+
+Where sound plays is not said here: Sound has its own notification for that ([../apps/sound.md](../apps/sound.md)), so a headset shows two.
 
 Plugging in a monitor has no toast: the Display picker opening is the feedback. USB drives and SD cards keep their own toasts ([../apps/files.md](../apps/files.md)); a device that is only storage gets none here, so a stick never shows two.
 
@@ -29,7 +31,7 @@ In the low-battery watcher (`rg35xxh-lowbattery --watch`, every 30 s, so up to 3
 
 ## Bluetooth devices
 
-In `rg35xxh-bluetooth --watch`, which already follows BlueZ's signals for the taskbar icon (no extra process): a `Connected` change on a device (`org.bluez.Device1`, `/org/bluez/hci*/dev_*`) starts a background check 1.5 s later, which shows the toast only if the device is still in that state, so a device that drops and comes straight back (some BLE mice and keyboards when idle) shows nothing. The name is the device's BlueZ alias ("Bluetooth device" if it was already removed). Skipped while Bluetooth Manager is open (blueman's applet shows its own toasts) and during an External Controller Bluetooth mode (`$XDG_RUNTIME_DIR/rg35xxh-bt-mode`; its status screen shows the host).
+In `rg35xxh-bluetooth --watch`, which already follows BlueZ's signals for the taskbar icon (no extra process): a `Connected` change on a device (`org.bluez.Device1`, `/org/bluez/hci*/dev_*`) starts a background check 1.5 s later, which shows the toast only if the device is still in that state, so a device that drops and comes straight back (some BLE mice and keyboards when idle) shows nothing. The name is the device's BlueZ alias, read with `bluetoothctl` because `busctl` prints other than plain English letters as codes ("Bluetooth device" if it was already removed). Skipped while Bluetooth Manager is open (blueman's applet shows its own toasts) and during an External Controller Bluetooth mode (`$XDG_RUNTIME_DIR/rg35xxh-bt-mode`; its status screen shows the host).
 
 ## Monitor unplugged
 

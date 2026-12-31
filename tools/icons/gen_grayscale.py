@@ -38,6 +38,8 @@ def grey_png(src, dst):
     im = Image.open(src).convert("RGBA")
     r, g, b, a = im.split()
     y = Image.merge("RGB", (r, g, b)).convert("L")     # Pillow's L is Rec. 601 luma
+    if os.path.basename(src) == "sound-muted.png":     # its red X would be as grey as the loudspeaker
+        y.putdata([240 if red > 2 * blue else grey_ for red, blue, grey_ in zip(r.getdata(), b.getdata(), y.getdata())])
     Image.merge("LA", (y, a)).save(dst, optimize=True)
 
 

@@ -1,5 +1,6 @@
 """The renderer: generated images, theme.env, safety of what goes into configs."""
 import os
+import re
 
 from handtop_theme import current, render, theme
 from handtop_theme import schema as S
@@ -109,3 +110,30 @@ def test_app_names(tmp_path, builtins, ops):
     assert th.index(render.NAME_MARK) < th.index("[Desktop Action home]")
     assert "Name=Foot\n" in open(os.path.join(out, "applications", "foot.desktop")).read()
     assert render.app_names(theme.load(os.path.join(builtins, "handtop-dark"), builtins)) == {}
+
+
+def test_a_theme_brings_its_own_sound_icons_and_gets_the_rest_from_its_base(tmp_path, builtins, ops):
+    mine, drawer = png(23, 23, (1, 2, 3, 255)), png(56, 56, (4, 5, 6, 255))
+    d = write_theme(str(tmp_path), minimal(base="light"),
+                    {"icons/taskbar/sound-muted.png": mine, "icons/apps/sound.png": drawer})
+    t = theme.load(d, builtins)
+    assert t.errors == [] and t.own == {"taskbar/sound-muted", "apps/sound"}
+    out = render.render(t, str(tmp_path / "state" / "theme"), ops)
+
+    def read(*path):
+        with open(os.path.join(*path), "rb") as f:
+            return f.read()
+    icons = os.path.join(out, "icons")
+    assert read(icons, "sound-muted.png") == mine
+    for name in S.SOUND:
+        if name != "muted":
+            assert read(icons, f"sound-{name}.png") == read(builtins, "handtop-light", f"icons/taskbar/sound-{name}.png")
+    assert read(out, "icon-theme/scalable/apps/handtop-sound.png") == drawer
+
+
+def test_the_taskbar_asks_only_for_sound_icons_a_theme_can_bring():
+    script = os.path.join(os.path.dirname(__file__), "../../../overlay/usr/local/bin/handtop-sound-status")
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    asked = set(re.findall(r"kind=([a-z-]+)", text)) | set(re.findall(r"\b(headphones|display|bluetooth)\b\|?", text))
+    assert asked == set(S.SOUND)

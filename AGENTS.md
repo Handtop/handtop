@@ -83,6 +83,7 @@ Go through **[docs/reliability-checklist.md](docs/reliability-checklist.md)** fo
 - A security fix in such a piece gets a CHANGELOG line that says so. Handhelds get it through Apps → Update, unless it is in the boot layer (kernel, U-Boot, device trees, firmware), which needs a new image ([docs/upstreams.md](docs/upstreams.md)).
 
 **Docs and changelog**
+- Notifications follow **[docs/notifications.md](docs/notifications.md)** (each part speaks only for itself); add a new one to its table.
 - Each app or service has its own doc under `docs/apps/` or `docs/services/`; add one for a new component and link it from `docs/README.md`.
 - Update the docs in the same PR as the code. Record why a choice was made and what was tried and rejected, not only what the code does.
 - User-visible changes get a line under `## Unreleased` in `CHANGELOG.md`.

@@ -17,6 +17,7 @@ import sys
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+import sound_glyphs
 from wallpapers import save_variants
 
 SS = 8          # supersampling
@@ -350,6 +351,11 @@ def wifi(name):
     return img
 
 
+def sound(name):
+    """sound-<name>: where sound plays now (the taskbar button)."""
+    return sound_glyphs.taskbar(V(23, 23), name, INK, ACCENT, DIM, RED)
+
+
 def update_badge(failed=False):
     """The Update app's taskbar badge: the app's tray-and-arrow line glyph (downloaded / installs at
     restart), or the tray with a red disc and a white "!" (the last update failed)."""
@@ -487,6 +493,8 @@ def app_glyph(name, c=INK, w=3):
         v.line([(23, 44), (33, 44)], w, c)
         v.line([(28, 15), (28, 25)], w, c)
         v.ellipse(26.2, 29, 29.8, 32.6, fill=c)
+    elif name == "sound":                                          # a loudspeaker with two waves
+        sound_glyphs.speaker(v, c, c, 2, 4.6, 5.0, 2.03, w)
     elif name == "music":
         # two beamed eighth notes
         v.ellipse(14, 34, 24, 42, fill=c)
@@ -740,6 +748,8 @@ button.suggested-action {{ background-image: none; background-color: {A}; border
 button.suggested-action:hover {{ background-color: #6a6ae0; }}
 check:checked, radio:checked, switch:checked {{ background-image: none; background-color: {A}; border-color: #4a49c4; }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {A}; border-color: {A}; }}
+levelbar block.filled {{ background-image: none; background-color: {A}; border-color: {A}; }}
+notebook > header tab:checked {{ box-shadow: inset 0 -3px {A}; }}
 """,
 }
 
@@ -763,6 +773,8 @@ def main(out):
                     save(battery(n, ch, low, sv), out, f"icons/taskbar/{name}.png")
     for u in S.UPDATE_BADGES:
         save(update_badge(u.endswith("failed")), out, f"icons/taskbar/{u}.png")
+    for s in S.SOUND:
+        save(sound(s), out, f"icons/taskbar/sound-{s}.png")
     for w in S.WIFI:
         save(wifi(w), out, f"icons/tray/{w}.png")
     for b in S.BLUETOOTH:

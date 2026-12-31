@@ -41,6 +41,14 @@ generated        /usr/games/strife
 generated        /usr/share/sounds/sf2/default-GM.sf2
 generated        /usr/share/sounds/sf3/default-GM.sf3
 
+# ---- Handtop: Sound (before the bin and share catch-alls) ----------------------------------------
+handtop-desktop  /usr/local/bin/handtop-sound
+handtop-desktop  /usr/local/bin/handtop-sound-status
+handtop-desktop  /usr/local/lib/handtop-sound/*
+handtop-desktop  /usr/local/share/applications/handtop-sound.desktop
+handtop-desktop  /usr/local/share/icons/hicolor/scalable/apps/handtop-sound.png
+handtop-desktop  /usr/local/share/handtop/sounds/*
+
 # ---- Handtop: Date & time (before the bin, polkit and share catch-alls) --------------------------
 handtop-desktop  /usr/local/bin/handtop-datetime
 handtop-desktop  /usr/local/lib/handtop-datetime/*
@@ -75,6 +83,8 @@ handtop-core     /etc/NetworkManager/conf.d/50-rg35xxh-*
 handtop-core     /etc/ssh/sshd_config.d/10-rg35xxh.conf
 handtop-core     /etc/profile.d/zz-rg35xxh-session.sh
 handtop-core     /etc/wireplumber/wireplumber.conf.d/*
+handtop-core     /usr/local/share/wireplumber/scripts/*
+handtop-core     /etc/alsa-card-profile/mixer/paths/*
 handtop-core     /usr/local/bin/*
 
 # ---- Handtop: the archive key, the source and the pin (before image's /etc/apt/sources.list.d/*) --

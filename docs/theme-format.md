@@ -250,6 +250,13 @@ PNG only, exact pixel size, at the path shown (relative to the theme folder). Pi
 | `icons/taskbar/battery-charging-low-5-saver.png` | 20×11 | base theme's |
 | `icons/taskbar/update.png` | 23×23 | base theme's |
 | `icons/taskbar/update-failed.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-speaker.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-speaker-medium.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-speaker-low.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-headphones.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-display.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-bluetooth.png` | 23×23 | base theme's |
+| `icons/taskbar/sound-muted.png` | 23×23 | base theme's |
 | `icons/tray/nm-device-wired.png` | 23×23 | base theme's, *system ok* |
 | `icons/tray/nm-device-wired-secure.png` | 23×23 | base theme's, *system ok* |
 | `icons/tray/nm-no-connection.png` | 23×23 | base theme's, *system ok* |
@@ -335,6 +342,9 @@ PNG only, exact pixel size, at the path shown (relative to the theme folder). Pi
 | `icons/apps/doom.png` | 56×56 | base theme's |
 | `icons/apps/doom@22.png` | 22×22 | made from `icons/apps/doom.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's |
 | `icons/apps/doom@20.png` | 20×20 | made from `icons/apps/doom.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's |
+| `icons/apps/sound.png` | 56×56 | base theme's |
+| `icons/apps/sound@22.png` | 22×22 | made from `icons/apps/sound.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's |
+| `icons/apps/sound@20.png` | 20×20 | made from `icons/apps/sound.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's |
 | `icons/apps/foot.png` | 56×56 | base theme's, *system ok* |
 | `icons/apps/foot@22.png` | 22×22 | made from `icons/apps/foot.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's, *system ok* |
 | `icons/apps/foot@20.png` | 20×20 | made from `icons/apps/foot.png` (smooth downscale; draw it for crisp pixel art) if that one is yours, else the base theme's, *system ok* |
