@@ -30,7 +30,7 @@ profile. Each field that is set needs a `[sources]` entry.
 | Platform | `display.internal_output` | Internal Wayland connector name (`"DSI-1"` on H700) |
 | Platform | `leds.power`, `leds.status` | LED function suffixes such as `"power"` and `"status"` |
 | Model | `outputs.rgb_leds` | Boolean indicating the presence of RGB stick LEDs |
-| Model | `outputs.hdmi_5v` | Optional. `true` loads the module that feeds the HDMI port on battery ([docs/kernel.md](../../docs/kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery)). Only after a check on that model's hardware; its source is that check. Left out, HDMI works as the device tree sets it up |
+| Model | `outputs.hdmi_5v` | Optional. `true` loads the module that feeds the HDMI port on battery ([docs/kernel.md](../../docs/kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery)). Left out, HDMI works as the device tree sets it up |
 
 Run `tools/profiles/check.py` from the repository root. Pass `--root DIR` to
 check another profile tree against the same repository evidence and defaults.

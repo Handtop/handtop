@@ -56,7 +56,7 @@ else
   write_led "$SYSFS/class/leds/red:status/brightness" 0
 fi
 
-# HDMI 5 V on battery, on the models it was checked on (docs/kernel.md). To start without it, add
+# HDMI 5 V on battery, on the models whose profile says so (docs/kernel.md). To start without it, add
 # module_blacklist=handtop_hdmi_5v to extlinux/extlinux.conf on the boot partition.
 if [ "$(profile_get outputs.hdmi_5v)" = true ]; then
   modprobe handtop-hdmi-5v || echo "rg35xxh-hwinit: no 5 V for HDMI on battery" >&2

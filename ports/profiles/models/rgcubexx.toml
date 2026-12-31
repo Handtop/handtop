@@ -27,6 +27,7 @@ hdmi = true
 motor = true
 leds = ["power", "status", "kbd_backlight"]
 rgb_leds = true
+hdmi_5v = true
 
 [radios]
 wifi = true
@@ -53,6 +54,7 @@ ram = "evidence/h700.md#ram-type"
 "outputs.motor" = "evidence/rgcubexx.md#from-the-device-tree"
 "outputs.leds" = "evidence/rgcubexx.md#from-the-device-tree"
 "outputs.rgb_leds" = "evidence/rgcubexx.md#from-the-device-tree"
+"outputs.hdmi_5v" = "evidence/h700.md#hdmi-5-v"
 "radios.wifi" = "evidence/rgcubexx.md#from-the-device-tree"
 "radios.bluetooth" = "evidence/rgcubexx.md#from-the-device-tree"
 "usb.ports[0].name" = "evidence/h700.md#usb"

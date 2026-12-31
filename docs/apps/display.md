@@ -46,13 +46,13 @@ Found 2026-11-06 on a 1920×1200 monitor: the Display app listed nothing above a
 
 ## On battery
 
-Many TVs and some monitors only report themselves when the handheld feeds them 5 V. Without a charger the HDMI port has none of its own, so Handtop looks for a display with short pulses ([kernel.md](../kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery); RG35XX H, other models once they are checked):
+Many TVs and some monitors only report themselves when the handheld feeds them 5 V. Without a charger the HDMI port has none of its own, so Handtop looks for a display with short pulses ([kernel.md](../kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery)):
 
 - A display you plug in appears within about 3 seconds, most adapters and slow displays within 30.
 - In the first minute after the start, after waking up, after pulling the charger and after opening the Display app it appears at once.
 - Under 15 % battery Handtop stops looking for new displays. One that is on stays on.
 - **Unplug the cable when you're done.** A TV in standby still counts as connected: the 5 V stays on and the handheld doesn't go to sleep by itself.
-- On a model that isn't checked yet, a TV that doesn't show up may need the charger.
+- Tested on the RG35XX H. If a TV doesn't show up on battery on another model, connect the charger, and please send a report (Apps → Reporter).
 
 ## A display that drops for a moment
 

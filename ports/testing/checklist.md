@@ -31,7 +31,9 @@ Mark each step **works**, **doesn't work**, **not tested**, or "not on this mode
 10. **Something wrong?** Apps → **Reporter** → Report a problem. One report per problem; it adds
     your model and logs for you, and you see everything before it's sent.
 11. **Extras, if you have time.**
-    - HDMI (if your model has it): plug in a monitor, unplug it.
+    - HDMI (if your model has it): plug in a monitor, unplug it. Then **a TV on battery**: pull the
+      charger out, wait a minute, plug the TV in. It should appear within a few seconds. If it doesn't,
+      does it with the charger connected? Tell us both.
     - Videos on a fresh image. Play the H.264, HEVC and VP9 samples. Check for smooth motion
       and correct colours. Note the clip and codec if one fails. For a [VPU check](../../docs/video-decode.md),
       run `mpv ~/Videos/*` in Terminal and look for `Using hardware decoding (drm)` for each clip.

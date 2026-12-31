@@ -194,10 +194,14 @@ def test_shipped_schema2_profiles(model, rgb_leds):
     assert profile.get("outputs.rgb_leds") is rgb_leds
 
 
-def test_hdmi_5v_only_where_it_was_checked():
-    assert load("rg35xx-h", REPO / "ports/profiles").get("outputs.hdmi_5v") is True
-    for model in ("rg35xx-sp", "rg40xx-v", "rgcubexx"):
-        assert "hdmi_5v" not in load(model, REPO / "ports/profiles").model["outputs"]
+@pytest.mark.parametrize("model", ["rg35xx-h", "rg35xx-sp", "rg40xx-v", "rgcubexx"])
+def test_every_shipped_model_feeds_hdmi_on_battery(model):
+    assert load(model, REPO / "ports/profiles").get("outputs.hdmi_5v") is True
+
+
+def test_a_profile_without_hdmi_5v_is_fine(schema2):
+    assert problems(schema2) == []
+    assert "hdmi_5v" not in load().model["outputs"]
 
 
 def test_hdmi_5v_is_a_sourced_boolean(schema2, capsys):

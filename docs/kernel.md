@@ -107,7 +107,7 @@ The module asks for the booster through the kernel's regulator framework, the wa
 
 **Safety.** This is Handtop's one exception to "nothing writes to the power chip" ([hardware-safety.md](hardware-safety.md#6-power-states-and-radios)). A value that can't be read counts as the unsafe one; an error while switching on ends it until the next start. The plug signal is read through the HDMI driver's own registers, never written.
 
-- **Per model:** `rg35xxh-hwinit` loads it only when the model's profile has `outputs.hdmi_5v = true`. Everywhere else HDMI works as before. To try it on another H700 model: `sudo modprobe handtop-hdmi-5v`, on battery; a restart undoes it.
+- **Per model:** `rg35xxh-hwinit` loads it only when the model's profile has `outputs.hdmi_5v = true`. All models Handtop builds have it. It was tested on the RG35XX H; the others have the same booster and switch in their device trees, and testers check a TV on battery ([evidence](../ports/evidence/h700.md#hdmi-5-v)).
 - **Look at it:** `cat /sys/devices/platform/handtop-hdmi-5v/state` (group video may write to `search` there: look for a minute). The kernel log has one line when a display is found and one when it goes.
 - **Switch it off:** until the next start `echo 0 | sudo tee /sys/module/handtop_hdmi_5v/parameters/enabled`. For good, or when the handheld doesn't start: put the card in a PC and add `module_blacklist=handtop_hdmi_5v` to the `APPEND` line in `extlinux/extlinux.conf` on the boot partition.
 
