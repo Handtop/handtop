@@ -18,4 +18,12 @@ LAY="${XDG_RUNTIME_DIR:-/tmp}/rg35xxh-power-menu.layout"
   grep '"logout"' /etc/wlogout/layout
   grep '"shutdown"' /etc/wlogout/layout
 } > "$LAY"
-exec wlogout -l "$LAY" -C "$S" -b 3 -c 12 -r 12 -m 24 -p layer-shell
+# wlogout dims every other screen with a window of its own. In Mirror both screens show the same area,
+# so that window covered the menu. Open it alone there, on the monitor (the second screen; it has the
+# taskbar, which the menu covers as on the handheld).
+set --
+if [ "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/rg35xxh/display-mode" 2>/dev/null)" = mirror ] &&
+   [ "$(grep -c '"name"' "${XDG_RUNTIME_DIR:-/tmp}/rg35xxh-pointer-layout" 2>/dev/null)" = 2 ]; then
+  set -- -n -P 1
+fi
+exec wlogout -l "$LAY" -C "$S" -b 3 -c 12 -r 12 -m 24 -p layer-shell "$@"

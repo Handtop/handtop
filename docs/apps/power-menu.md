@@ -7,6 +7,7 @@ Power button, the power menu (`rg35xxh-power-menu`, wlogout: Sleep / Restart / S
 | Action | Result |
 |---|---|
 | Tap | Power menu: Sleep, Restart, Shut down / Battery saver, Log out (3 + 2 grid since v0.3.8, was 2×2; the button under the pointer is highlighted. GTK puts keyboard focus on Sleep when the menu opens and the D-pad moves the pointer, not that focus, so focus is only a thin outline, drawn after a USB keyboard's arrow or Tab key; until v0.3.6 it was styled like hover and Sleep stayed lit next to the hovered button). Pixel-art icons, one colour per action (blue moon, amber arrow, grey door, red power symbol, green leaf; white on the highlighted button in the dark theme), `tools/icons/gen_power_icons.py` |
+| Tap, in Mirror | The same menu, opened on the monitor only. wlogout dims every other screen with a window of its own; in Mirror both screens show the same area, so that window covered the menu (found 2026-12-31, `rg35xxh-power-menu`) |
 | Hold 3 s | Clean shutdown (`systemctl poweroff`) with feedback, see below |
 | Hold ~8–10 s | PMIC hardware power cut — last resort, not configurable, may corrupt the SD card |
 | R (Reset) button | Instant hardware reset — not visible to Linux |
