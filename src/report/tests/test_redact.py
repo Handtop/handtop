@@ -177,3 +177,42 @@ class RedactionTests(unittest.TestCase):
         for line in lines:
             with self.subTest(line=repr(line)[:100]):
                 self.assertIsNone(redact.redact_line(line))
+
+    def test_what_only_looks_private_stays_and_pointers_are_all_alike(self):
+        for line, expected in (
+                ("HDMI-A-1 on cur=1920x1080@60.000 pref=3840x2160@30.000",) * 2,
+                ("handtop-mpris-proxy@hci0.service: Failed with result 'exit-code'.",) * 2,
+                ("wireplumber.service: Failed with result 'signal'.",) * 2,
+                ("GLib: g_variant_unref: assertion 'value != NULL' failed",) * 2,
+                ("river@home.service: Failed with result 'signal'.", "<email>: Failed with result 'signal'."),
+                ("mail from 1920x1080@home.example", "mail from <email>"),
+                ("pw.core: 0xaaaab994daf0: leaked proxy", "pw.core: <address>: leaked proxy")):
+            self.assertEqual(redact.redact_line(line, strict=False), expected)
+
+    def test_controller_modes_say_what_they_did_but_no_name(self):
+        for line, expected in (
+                ("Bluetooth adapter: hci0 (usb)",) * 2,
+                ("advertising as 'Pro Controller'",) * 2,
+                ("the Bluetooth adapter is gone: stopping",) * 2,
+                ("reconnect to C4:14:11:6A:58:63 failed: [Errno 112] Host is down",
+                 "reconnect to <mac> failed: [Errno 112] Host is down")):
+            self.assertEqual(redact.redact_line("rg35xxh-switchbt: " + line), "rg35xxh-switchbt: " + expected)
+        for line in ("subcommand 0x01 01 58 6a 11 14 c4 00 08", "advertising as 'Anna's console'", "trusted Anna's phone",
+                     "Bluetooth adapter: Anna",
+                     "HID record registered; 'Anna', C4:14:11:6A:58:63"):
+            self.assertIsNone(redact.redact_line("rg35xxh-switchbt: " + line), line)
+
+    def test_private_text_in_what_people_type(self):
+        for text, cleaned, found in (
+                ("My Wi-Fi password: hunter2 fails", "My Wi-Fi password: <password> fails", ["a password or key"]),
+                ("token ghp_" + "a1" * 18, "token <key>", ["a password or key"]),
+                ("write to river@example.com, or +82 10-1234-5678", "write to <email>, or <phone>",
+                 ["an e-mail address", "a phone number"]),
+                ("call 010-1234-5678", "call <phone>", ["a phone number"]),
+                ("pads C4:14:11:6A:58:63 at 192.168.0.12", "pads <mac> at <ip>",
+                 ["a device address", "a network address"])):
+            self.assertEqual(redact.private_text(text), (cleaned, found))
+        for text in ("Sound stops after 10-15 minutes", "v0.6.6 on 2026-12-27 at 10:00:05", "1920x1080@60.000 flickers",
+                     "0bda:a729 isn't found", "Wi-Fi password is refused", "http://127.0.0.1:8080 works", "준수: 안 돼요",
+                     "issue 640-480-60", "It froze 3 times, 100 % battery"):
+            self.assertEqual(redact.private_text(text), (text, []))

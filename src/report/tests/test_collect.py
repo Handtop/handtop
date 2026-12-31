@@ -58,6 +58,10 @@ class CollectorTests(unittest.TestCase):
         self.enterContext(patch.object(collect.Path, "home", return_value=self.root))
         self.enterContext(patch.object(collect.subprocess, "run", side_effect=self.run_command))
 
+        # Read from the machine the tests run on otherwise; test_state.py has its own pretend handheld.
+        self.enterContext(patch.object(collect, "state_events", side_effect=lambda: list(self.state)))
+        self.state = []
+
         self.profile = SimpleNamespace(
             get=lambda key, default: {"regular": {}, "rev6": {}} if key == "boot.variants" else default,
         )
@@ -72,6 +76,9 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(kwargs["check"])
         if args[0] == "head":
             output = kwargs["stdin"].read(int(args[2])).decode("utf-8", errors="replace")
+        elif "--list-boots" in args:
+            output = json.dumps([{"index": -1, "first_entry": round((_BOOT - 3600) * 1_000_000)},
+                                 {"index": 0, "first_entry": round(_BOOT * 1_000_000)}])
         elif args[0] == "journalctl":
             boots = [arg for arg in args if arg.startswith("--boot=")]
             self.assertIn(boots, (["--boot=0"], ["--boot=-1"]))
@@ -302,14 +309,15 @@ class CollectorTests(unittest.TestCase):
 
     def test_repeated_lines_shown_once_with_count(self):
         self.responses["journal"] = [
-            _row("mod.rt: RTKit error: org.freedesktop.DBus.Error.ServiceUnknown", 1, identifier="pipewire"),
+            _row("pw.core: 0xaaaab994daf0: leaked proxy 0xaaaab99a0890 id:3", 1, identifier="pipewire"),
+            _row("mod.rt: RTKit error: org.freedesktop.DBus.Error.ServiceUnknown", 2, identifier="pipewire"),
             _row("wp-node: failed to create node from factory 'spa-node-factory'", 2, identifier=None,
                  comm="wireplumber"),
-            _row("mod.rt: RTKit error: org.freedesktop.DBus.Error.ServiceUnknown", 3, identifier="pipewire"),
+            _row("pw.core: 0xaaaad65cd620: leaked proxy 0xaaaad663b650 id:3", 3, identifier="pipewire"),
         ]
         self.assertEqual([event["line"] for event in collect.recent_events()], [
             "wp-node: failed to create node from factory 'spa-node-factory'",
-            "mod.rt: RTKit error: org.freedesktop.DBus.Error.ServiceUnknown (repeated 2 times)",
+            "pw.core: <address>: leaked proxy <address> id:3 (repeated 2 times)",      # and no RTKit
         ])
 
     def test_diagnostic_and_strict_sources(self):
@@ -357,3 +365,40 @@ class CollectorTests(unittest.TestCase):
                   "created": "2026-12-03T10:00:00.123456Z",
                   "title": "🔧" * LIMITS["title"], "text": "🔧" * LIMITS["text"]}
         self.assertEqual(validate(report), [])
+
+    def test_the_state_comes_first_and_always_fits(self):
+        self.state = [{"source": "handtop", "line": "battery 64 %", "boot": 0, "time": None, "level": "info",
+                       "group": collect.STATE_GROUP}] * 9
+        events = [{"source": "journal", "line": f"{index:03}" + "x" * 200, "boot": 0, "time": "10:00:00",
+                   "level": "error", "group": "systemd"} for index in range(300)]
+        stats = {}
+        with patch.object(collect, "all_events", return_value=events):
+            report = collect.draft("problem", "bluetooth", stats)
+        self.assertEqual(report["events"][:9], self.state)
+        self.assertEqual(stats["available"], 309)
+        self.assertLessEqual(len(report["events"]), LIMITS["events"])
+        self.assertEqual(validate({**report, "report_id": "834c8aa3-5bbf-4338-a141-3d89e8934c73",
+                                   "created": "2026-12-03T10:00:00Z", "text": "🔧" * LIMITS["text"]}), [])
+
+    def test_handtops_sound_scripts_but_not_the_rest_of_wireplumber(self):
+        def sound(line, seconds):
+            return _row(line, seconds, identifier=None, comm="wireplumber", priority=5)
+        self.responses["handtop"] = [
+            sound("s-handtop: sound moves to bluez_output.C4_14_11_6A_58_63.1: connected", 1),
+            sound("wp-internal-comp-loader: Loading profile 'main'", 2),
+            sound("s-handtop: <WpNode:36:0xaaaae380cdb0> alsa_output.platform-5096000.codec: mono on", 3)]
+        self.assertEqual([(e["group"], e["line"]) for e in collect.recent_events()], [
+            ("sound", "sound moves to bluez_output.<mac>.1: connected"),
+            ("sound", "<WpNode:36:<address>> alsa_output.platform-5096000.codec: mono on")])
+
+    def test_display_sleep_and_battery_logs_reach_into_the_previous_boot(self):
+        modes = "HDMI-A-1 on cur=1920x1080@60.000 transform=normal modes=50 pref=3840x2160@30.000"
+        self.write_log("session/display.log", [
+            "2026-12-02 08:00:00 kanshi: monitor connected | old",
+            f"2026-12-03 09:30:00 kanshi: monitor connected | {modes}",
+            f"2026-12-03 10:00:05 picker closed: mode=extend picker=no | {modes}"], 5)
+        self.write_log("session/autosleep.log", ["2026-12-03 10:00:07 rg35xxh-autosleep: idle, going to sleep"], 7)
+        self.assertEqual([(e["boot"], e["group"], e["line"]) for e in collect.recent_events()], [
+            (-1, "display", f"kanshi: monitor connected | {modes}"),
+            (0, "display", f"picker closed: mode=extend picker=no | {modes}"),
+            (0, "autosleep", "rg35xxh-autosleep: idle, going to sleep")])

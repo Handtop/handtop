@@ -21,6 +21,13 @@ background while you type.
 
 ## System logs (problems)
 
+**Right now** comes first and always fits: a few lines on what the handheld is doing.
+Time since the start and sleeps, free memory and card space, battery and charger, the
+screens and their modes, where sound plays, the Bluetooth adapters and the kind of
+device connected ("audio-headphones"), the USB IDs and drivers of what is plugged in
+("0bda:a729"), External Controller, the theme, and Handtop's kernel modules. No device,
+display, network or profile has its name in there. A theme you made is "own".
+
 The logs come from **this boot and the previous one**, so a problem that froze the
 handheld and needed a restart still shows what happened before it. They are grouped by
 boot; each line has its time (UTC), the service that logged it, and its text, coloured
@@ -38,7 +45,8 @@ Untick a line to leave it out; it is sent as `[REDACTED]`. **Leave all out** and
 The sources are kernel warnings, warnings from system services and the sound services
 (PipeWire, WirePlumber), Handtop's own services, and the desktop session's logs.
 Reporter also reads the previous session's `labwc.log.old`, `session/waybar.log.old`
-and `session/kanshi.log.old`. Lines dated before this boot appear under the previous
+and `session/kanshi.log.old`, and Handtop's logs of displays, automatic sleep and the
+low-battery warning (`session/display.log`, `autosleep.log`, `lowbattery.log`). Lines dated before this boot appear under the previous
 boot. After logging out and back in, lines from the earlier session appear with the
 current boot. They share the same redaction, preview and size limits as the other logs.
 The desktop user reads the system journal as a member of `systemd-journal` (set by the
@@ -51,7 +59,8 @@ that the kernel prints (USB product and maker strings, input and controller name
 quoted free text. Kernel warning dumps keep only their `WARNING:` line. Lines from the
 network and Bluetooth services, the controller modes and the session logs are kept only
 when they are one of the messages the reporter knows, because those logs name networks
-and devices in free text. Typed text elsewhere, the clipboard and file names are never
+and devices in free text. Messages every handheld logs at every start (RTKit, UPower's battery
+percentage) are left out. Typed text elsewhere, the clipboard and file names are never
 collected.
 
 ## Preview and Submit
@@ -61,6 +70,12 @@ as a public issue anyone can read: the issue laid out roughly as GitHub shows it
 the system logs folded. **Show the exact text** switches to the exact title and text
 that will be posted, report ID included. Nothing is saved or sent before you select
 **Submit as public issue**.
+
+Your title and description are sent as you wrote them. When they seem to contain a
+password or key, an e-mail address, a phone number, or a device or network address, a
+card above the preview says so. **Take it out** replaces it with a placeholder such as
+`<email>`; you can also submit it as it is. It can't recognise everything, a name for
+example, so read the preview.
 
 After Submit the report is saved first, then sent:
 
@@ -95,3 +110,18 @@ again (it waits its turn in the queue like an offline report, and goes at once w
 For problems before the desktop opens, see `REPORTING.txt` on the SD card's boot
 partition. The Reporter's icon (a light bulb with a "!") is the themes' `apps/reporter`
 slot; Handtop dark and light's comes from `tools/icons/gen_reporter_icon.py`.
+
+## With every release
+
+Consider what the Reporter should cover for each new feature and each problem that took
+long to find: **could a report from somebody else's handheld have shown the cause?**
+
+- **State:** a line, or a part of one, in `src/report/handtop_report/state.py`. Kinds,
+  numbers, on or off, and USB IDs, never a name.
+- **Logs:** a new service or log file in `collect.py`. Messages of a service that handles
+  names people choose (devices, networks) go one by one in `_SAFE_MESSAGES` in `redact.py`;
+  anything else of it is dropped.
+- **Room:** look at a report from a real handheld. A message that comes at every start and
+  helps nobody goes in `_NOISE`.
+- **Tests:** `src/report/tests/`, with a name and an address in the pretend data that must
+  not come out.

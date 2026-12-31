@@ -47,6 +47,7 @@ class ReporterTest(unittest.TestCase):
         self.assertTrue(Gtk.init_check()[0], "Run the reporter tests under xvfb-run.")
         self.collector = Mock()
         self.collector.draft.side_effect = draft
+        self.collector.STATE_GROUP = "now"
         self.queue = Mock()
         self.queue.pending.return_value = []
         self.queue.sent.return_value = []
@@ -168,6 +169,29 @@ class ReporterTest(unittest.TestCase):
         self.key_back()
         self.assertEqual(self.window.view, "details")
         self.queue.submit.assert_not_called()
+
+    def test_the_state_has_its_own_heading_above_the_logs(self):
+        def with_state(kind, area=None, stats=None):
+            report = draft(kind, area, stats)
+            report["events"].insert(0, {"source": "handtop", "line": "battery 64 %", "boot": 0, "time": None,
+                                        "level": "info", "group": "now"})
+            return report
+        self.collector.draft.side_effect = with_state
+        self.problem()
+        labels = [text for text in self.labels() if text in ("Right now", "This boot", "Previous boot")]
+        self.assertEqual(labels, ["Right now", "This boot"])
+
+    def test_private_text_is_pointed_out_and_taken_out_on_request(self):
+        self.problem()
+        self.window.draft["text"] = "Ask river@example.com, 010-1234-5678"
+        self.click("Continue")
+        warning = "Your text seems to contain an e-mail address and a phone number. Anyone will be able to read it."
+        self.assertIn(warning, self.labels())
+        self.assertTrue(any(w.get_label() == "Submit as public issue" for w in children(self.window.page, Gtk.Button)))
+        self.click("Take it out")
+        self.assertEqual(self.window.view, "preview")
+        self.assertNotIn(warning, self.labels())
+        self.assertEqual(self.window.draft["text"], "Ask <email>, <phone>")
 
     def submit_problem(self):
         self.problem()

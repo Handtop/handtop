@@ -16,7 +16,7 @@ handtop-desktop    /usr/local/bin/rg35xxh-wallpaper                             
 handtop-desktop    /usr/local/lib/rg35xxh-theme/handtop_theme/wallpaper.py      1
 handtop-desktop    /usr/local/lib/rg35xxh-theme/handtop_theme/*.py              17
 handtop-desktop    /usr/local/lib/rg35xxh-media/handtop_media/*.py               8
-handtop-desktop    /usr/local/lib/handtop-report/handtop_report/*.py            11
+handtop-desktop    /usr/local/lib/handtop-report/handtop_report/*.py            12
 # Home folders and Doom (overlay and 07j)
 handtop-desktop    /etc/systemd/user/handtop-user-dirs.service                  1
 handtop-desktop    /etc/xdg/handtop/user-dirs.defaults                          1

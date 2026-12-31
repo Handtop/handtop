@@ -22,6 +22,7 @@ Every release, whatever its type:
   - A last bullet "For builders" covers anything only builders notice.
 - **`README.md`:** no version numbers to keep up: the status badge and the download links follow the latest published release, and file names are written as `handtop-<date>-<version>-<model>.img.xz`. Only a release that adds a feature or a picture changes it (the features list, the top picture), and only after it is published ("Publish" below): `main` never names a release that isn't out yet.
 - **Docs:** each changed component's doc (`docs/apps/`, `docs/services/`). For the update system also `docs/services/update-internals.md` (state files, invariants, decisions). Add a known limit to the doc it limits.
+- **Reporter:** does a report cover what's new? See [With every release](apps/reporter.md#with-every-release).
 
 ## Release notes and title
 

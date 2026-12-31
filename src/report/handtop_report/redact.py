@@ -12,7 +12,7 @@ HANDTOP_UNITS = (
     "handtop-update-apply.service", "handtop-update-boot-check.service",
     "rg35xxh-panel.service", "rg35xxh-btpad.service", "rg35xxh-btclassic.service",
     "rg35xxh-switchbt.service", "rg35xxh-usbpad.service", "rg35xxh-switchpad.service",
-    "systemd-suspend.service", "sleep.target", "suspend.target",
+    "handtop-bluetooth-wake.service", "systemd-suspend.service", "sleep.target", "suspend.target",
 )
 SYSTEM_UNITS = (
     "systemd-journald.service", "systemd-udevd.service", "systemd-logind.service",
@@ -48,6 +48,7 @@ _PANEL_REASON = rf"(?:panel\.txt says {_VARIANT}|board pin P[A-Z][0-9]{{1,2}} = 
 _OUTPUT = r"(?:DSI|HDMI-A|eDP|DP)-[0-9]{1,2}"
 _DISK = r"(?:mmcblk[0-9]+(?:p[0-9]+)?|sd[a-z](?:[0-9]+)?|nvme[0-9]+n[0-9]+(?:p[0-9]+)?)"
 _PAD = r"(?:BT Controller|BT Xbox LE|BT Xbox Classic|BT Switch|USB Xbox|USB Switch|External controller)"
+_CONTROLLER_NAME = r"(?:Pro Controller|Handtop \(Xbox\)|Handtop Gamepad)"
 _ERRNO = r"(?:\[Errno [0-9]{1,3}\] )?"
 
 # A log can contain private text without any recognizable identifier. Full matches let us
@@ -119,7 +120,21 @@ _SAFE_MESSAGES = re.compile("|".join((
     r"(?:pairing accepted:|connected to|reconnected to) <mac>|connected to (?:a Switch or PC|a PC)|"
     r"input daemon connected \((?:Switch controller mode|wired controller mode|BT Controller mode|"
     r"BT Controller mode, better compatibility|Switch Controller mode, Bluetooth)\)|"
-    r"input daemon disconnected: stopping(?: (?:wired controller mode|BT Controller mode))?)",
+    r"input daemon disconnected: stopping(?: (?:wired controller mode|BT Controller mode))?|"
+    # Subcommands 0x01 and 0x11 stay out: their bytes can hold the host's Bluetooth address.
+    r"input daemon did not connect within 60 s: stopping|stopped(?: \((?:xbox|generic) profile\))?|"
+    r"Bluetooth adapter: (?:none|hci[0-9]+ \((?:built-in|usb)\))|(?:the Bluetooth adapter is gone|no Bluetooth adapter): stopping|"
+    rf"bluetoothd: (?:original|Xbox controller|{_CONTROLLER_NAME}) identity(?: usb:[0-9a-f:]{{1,20}}(?: 0x[0-9a-f]{{1,8}})?)?|"
+    r"classic Bluetooth (?:on|off \(BLE only while BT Controller mode is on\))|Bluetooth was blocked \(rfkill\): unblocked|"
+    rf"GATT gamepad service registered|HID record registered; '{_CONTROLLER_NAME}', <mac>|"
+    rf"advertising as '{_CONTROLLER_NAME}'|advertisement released|"
+    r"advertising not ready \(org\.bluez\.Error\.[A-Za-z]{1,40}(?:: Failed to register advertisement)?\), retrying|"
+    r"incoming channel [0-9]{1,3} from <mac>|trusted <mac>|pairing cancelled|"
+    r"(?:host trusted \(subscribed to the gamepad\)|unpaired \(paired during the mode, never used it\)): <mac>|"
+    rf"reconnect to <mac> failed: {_ERRNO}(?:{_ERROR}|Host is down|No route to host|timed out)|"
+    rf"disconnected: (?:channel [0-9]{{1,3}} closed|virtual cable unplug|mode ended|a different host connected|"
+    rf"send failed: {_ERRNO}{_ERROR})|input report mode 0x[0-9a-f]{{2}}|subcommand 0x(?!01|11)[0-9a-f]{{2}}(?: [0-9a-f]{{2}}){{0,8}}|"
+    r"player lights [01]{4}|vibration (?:on|off)|gadget removed|USB gadget on [a-z0-9.-]{1,40} \([^()]{1,40}\))",
     rf"(?:rg35xxh-display: |kanshi: )?(?:output )?{_OUTPUT} (?:connected|disconnected|enabled|disabled)"
     rf"(?: at [0-9]{{2,5}}x[0-9]{{2,5}})?",
     r"applying configuration '(?:handheld|docked|fallback)'",
@@ -155,6 +170,12 @@ _NETWORK_FIELD = re.compile(rf"(\b(?:e?ssid|network(?: name)?|connection(?: name
 _IWD_FIELD = re.compile(r"^(event: connect-info, ssid: ).+(, bss: )", re.IGNORECASE)
 _URL = re.compile(r"""\b[a-z][a-z0-9+.-]*://[^\s<>'"`]+""", re.IGNORECASE)
 _EMAIL = re.compile(r"(?<![\w.@+-])[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
+# These have the shape of an e-mail address: a screen mode, "1920x1080@60.000", and a service of one
+# adapter or terminal, "handtop-mpris-proxy@hci0.service".
+_NOT_EMAIL = re.compile(r"(?:[a-z]+=)?[0-9]{2,5}x[0-9]{2,5}@[0-9.]+|"
+                        r"[a-z][a-z0-9-]*@(?:hci[0-9]{1,2}|tty[A-Z]{0,3}[0-9]{1,2}|[0-9]{1,5})\.service")
+# A kernel or library pointer differs each time; without it, repeats are one line.
+_POINTER = re.compile(r"\b0x[0-9a-f]{8,16}\b")
 _MAC = re.compile(r"(?<![\w:])(?:[0-9a-f]{2}([:_-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|"
                   r"[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![\w:])", re.IGNORECASE)
 _BLUEZ_DEVICE = re.compile(r"/org/bluez/hci[0-9]+/dev_(?:[0-9a-f]{2}_){5}[0-9a-f]{2}(?![\w_])",
@@ -190,7 +211,11 @@ _NAME_VALUE = re.compile(r"(\b(?:name|alias) *[=:] *)(?!<name>)[^,;()\[\]]+", re
 _QUOTED_TEXT = re.compile(_QUOTED)
 # A quoted value that looks like an identifier (a rule name, a factory, a property) stays; any other
 # quoted text could be something a person wrote.
-_CODE_WORD = re.compile(r"[A-Za-z0-9_.:/-]*[_.:/-][A-Za-z0-9_.:/-]*|<[a-z]+>")
+_CODE_WORD = re.compile(r"[A-Za-z0-9_.:/-]*[_.:/-][A-Za-z0-9_.:/-]*|<[a-z]+>|"
+                        # how systemd says a service ended, and the kinds of sleep
+                        r"signal|timeout|resources|dependency|watchdog|protocol|suspend|hibernate")
+# What a program checked, "assertion 'value != NULL' failed": its source code, not someone's words.
+_ASSERTION = re.compile(r"assertion '[^']{1,120}' failed")
 
 
 def _quoted(match):
@@ -203,9 +228,12 @@ def _diagnostic(line):
         return None
     line = _USB_STRING.sub(r"\1: <name>", line)
     line = _INPUT_NAME.sub(r"\1<name>\2", line)
+    line = _POINTER.sub("<address>", line)
     line = _HID_NAME.sub(lambda match: match[1] + "[<name>]" + (match[2] or ""), line)
     line = _NAME_FIELD.sub(r"\1<name>", line)
     line = _NAME_VALUE.sub(r"\1<name>", line)
+    if _ASSERTION.search(line):
+        return line
     return _QUOTED_TEXT.sub(_quoted, line)
 
 
@@ -250,6 +278,10 @@ def _url(match):
     return f"{url.scheme}://{address}{path}{suffix}"
 
 
+def _email(match):
+    return match[0] if _NOT_EMAIL.fullmatch(match[0]) else "<email>"
+
+
 def _ipv6(match):
     value = match[0].rstrip(".")
     address = value.split("/", 1)[0].split("%", 1)[0]
@@ -289,7 +321,7 @@ def redact_line(line, strict=True) -> str | None:
     line = _FRAMING.sub("", line, count=1)
     line = _WAYBAR_STAMP.sub(r"\1", line, count=1)
     line = _URL.sub(_url, line)
-    line = _EMAIL.sub("<email>", line)
+    line = _EMAIL.sub(_email, line)
     line = _NETWORK_FIELD.sub(r"\1<network>", line)
     line = _IWD_FIELD.sub(r"\1<network>\2", line)
     line = _IPV6.sub(_ipv6, line)
@@ -308,3 +340,41 @@ def redact_line(line, strict=True) -> str | None:
     if _SAFE_MESSAGES.fullmatch(line):
         return line
     return None if strict else _diagnostic(line)
+
+
+# ---- text people type ----------------------------------------------------------------------------
+# Not the diagnostics above: a title or description is kept as written. This only points out what looks
+# private, and replaces it if the person wants that.
+_PHONE = re.compile(r"(?<![\w.+-])(?:\+[0-9]{1,3}[ .-]?(?:\(?[0-9]{1,4}\)?[ .-]?){2,4}[0-9]{2,4}|"
+                    r"0[0-9]{1,2}-[0-9]{3,4}-[0-9]{4})(?![\w-])")
+_KEY = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|"
+                  r"tskey-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PASSWORD = re.compile(r"(\b(?:password|passwd|passphrase|passcode|psk|wi-?fi key)\s*[:=]\s*)(?!<)\S+", re.IGNORECASE)
+
+
+def _address(match):
+    value = match[0].split("/", 1)[0].split("%", 1)[0].rstrip(".")
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return match[0]
+    return match[0] if address.is_loopback or address.is_unspecified else "<ip>"
+
+
+_PRIVATE = (
+    ("a password or key", _KEY, "<key>"), ("a password or key", _PASSWORD, r"\1<password>"),
+    ("an e-mail address", _EMAIL, _email), ("a device address", _MAC, "<mac>"),
+    ("a network address", _IPV6, _address), ("a network address", _IPV4, _address),
+    ("a serial number or ID", _UUID, "<serial>"), ("a phone number", _PHONE, "<phone>"),
+)
+
+
+def private_text(text) -> tuple[str, list[str]]:
+    """(the text with what looks private replaced, what was found in plain words)."""
+    found = []
+    for name, pattern, replacement in _PRIVATE:
+        changed = pattern.sub(replacement, text)
+        if changed != text and name not in found:
+            found.append(name)
+        text = changed
+    return text, found

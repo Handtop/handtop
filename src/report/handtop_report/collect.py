@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import _profile_tools
+from . import _profile_tools, state
 from .format import AREAS, DEVICE_FIELDS, FORMAT, KINDS, LIMITS, MODEL_ID, _json_size
 from .redact import FAILED_UNITS, HANDTOP_UNITS, redact_line
 
@@ -17,12 +17,13 @@ _BOOT_ABI = Path("/etc/handtop/boot-abi")
 _BOOT = Path("/boot/firmware")
 _COMMAND_TIMEOUT = 3
 _SCAN_LINES = 400
+STATE_GROUP = "now"
 _TAIL_BYTES = 64 * 1024
 _DTB_BYTES = 1024 * 1024
 _HANDTOP_IDS = (
     "rg35xxh-inputd", "rg35xxh-inputd-ui", "rg35xxh-update", "handtop-update",
     "rg35xxh-panel", "rg35xxh-display", "kanshi", "rg35xxh-external-controller",
-    "rg35xxh-btpad", "rg35xxh-switchbt", "rg35xxh-usbpad", "rg35xxh-sleep",
+    "rg35xxh-btpad", "rg35xxh-switchbt", "rg35xxh-usbpad", "handtop-bluetooth-wake", "rg35xxh-sleep",
     "rg35xxh-autosleep", "systemd-sleep",
 )
 # System sources read in diagnostic mode (redact.redact_line(strict=False)): the line is kept with its
@@ -33,22 +34,33 @@ _SYSTEM_IDS = (
     "systemd-timesyncd", "alsactl", "pipewire", "pipewire-pulse", "wireplumber", "upowerd",
 )
 _STRICT_IDS = ("systemd-resolved", "NetworkManager", "wpa_supplicant", "iwd", "bluetoothd")
-# Handtop's own units in diagnostic mode. The controller and input services name paired devices and
-# input devices, so they stay strict like the network daemons.
+# Handtop's own units in diagnostic mode. The controller and input services deal with paired devices and
+# input devices, whose names people choose, so they stay strict like the network daemons: a new message
+# of theirs needs a line in redact._SAFE_MESSAGES.
 _HANDTOP_DIAGNOSTIC = frozenset((
     "handtop-update-apply.service", "handtop-update-boot-check.service", "rg35xxh-panel.service",
     "systemd-suspend.service", "sleep.target", "suspend.target", "rg35xxh-update", "handtop-update",
     "rg35xxh-panel", "rg35xxh-display", "rg35xxh-sleep", "rg35xxh-autosleep", "systemd-sleep",
+    "handtop-bluetooth-wake.service", "handtop-bluetooth-wake",
 ))
+# Handtop's WirePlumber scripts log what they decide as a notice: which output takes over, its volume.
+_SOUND_NOTICE = "s-handtop: "
+# On every handheld at every start, and nobody's problem: they took a quarter of a report.
+_NOISE = re.compile(r"mod\.rt: RTKit |default: Failed to get percentage from UPower")
+# file, source, appended to over many boots (each line has its time), strict
 _LOGS = (
-    ("labwc.log", "session", False),
-    ("session/waybar.log", "session", False),
-    ("session/inputd.log", "handtop", True),
-    ("session/kanshi.log", "handtop", False),
+    ("labwc.log", "session", False, True),
+    ("session/waybar.log", "session", False, True),
+    ("session/inputd.log", "handtop", True, True),
+    ("session/kanshi.log", "handtop", False, True),
+    # Written by Handtop's own scripts: modes, percentages and what was done, no names.
+    ("session/display.log", "handtop", True, False),
+    ("session/autosleep.log", "handtop", True, False),
+    ("session/lowbattery.log", "handtop", True, False),
     # Previous copies of the overwrite logs collected above.
-    ("labwc.log.old", "session", False),
-    ("session/waybar.log.old", "session", False),
-    ("session/kanshi.log.old", "handtop", False),
+    ("labwc.log.old", "session", False, True),
+    ("session/waybar.log.old", "session", False, True),
+    ("session/kanshi.log.old", "handtop", False, True),
 )
 _WALL_STAMP = re.compile(r"(?:rg35xxh-waybar: |\[)?"
                          r"([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]{1,6})?)")
@@ -224,7 +236,8 @@ def _journal(source, boot=0):
         # Explicit alternatives select service output and manager messages for those units.
         matches = ([f"_SYSTEMD_UNIT={unit}" for unit in HANDTOP_UNITS]
                    + [f"UNIT={unit}" for unit in HANDTOP_UNITS]
-                   + [f"SYSLOG_IDENTIFIER={name}" for name in _HANDTOP_IDS])
+                   + [f"SYSLOG_IDENTIFIER={name}" for name in _HANDTOP_IDS]
+                   + ["_COMM=wireplumber"])                       # only Handtop's own scripts, below
         args.append(matches[0])
         for match in matches[1:]:
             args.extend(("+", match))
@@ -254,6 +267,8 @@ def _journal(source, boot=0):
             if row.get("_TRANSPORT") != "kernel":
                 continue
             group = "kernel"
+        elif source == "handtop" and str(row.get("MESSAGE")).startswith(_SOUND_NOTICE):
+            group = "sound"
         elif source == "handtop":
             if not _handtop_match(row):
                 continue
@@ -262,6 +277,10 @@ def _journal(source, boot=0):
             if identifier in (None, "systemd"):
                 group = row.get("UNIT") or row.get("_SYSTEMD_UNIT") or identifier
         safe = redact_line(row.get("MESSAGE"), strict=strict)
+        if safe is not None and _NOISE.match(safe):
+            continue
+        if group == "sound" and safe is not None:
+            safe = safe.removeprefix(_SOUND_NOTICE)
         if safe is not None and len(safe) <= LIMITS["line"]:
             yield monotonic, wall, _event(source, safe, boot, wall, _level(row.get("PRIORITY")), group)
 
@@ -271,6 +290,15 @@ def _boot_time():
         return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
     except (AttributeError, OSError):
         return None
+
+
+def _previous_boot_time():
+    """When the previous boot started, or None: lines before it in a log that is never cleared are old."""
+    output = _command(["journalctl", "--list-boots", "--quiet", "--no-pager", "--output=json"])
+    for boot in json.loads(output or "[]"):
+        if boot.get("index") == -1:
+            return int(boot["first_entry"]) / 1_000_000
+    return None
 
 
 def _wall_time(line):
@@ -291,7 +319,7 @@ def _elapsed_time(line):
     return None
 
 
-def _file_events(name, source, appended, boot_time):
+def _file_events(name, source, appended, strict, boot_time, previous=None):
     log_name = name.removesuffix(".old")
     rotated = log_name != name
     try:
@@ -325,9 +353,9 @@ def _file_events(name, source, appended, boot_time):
                 continue
             stamp = meta.st_mtime if delta is None else meta.st_mtime - (end - delta)
         boot = -1 if stamp < boot_time else 0
-        if boot == -1 and not rotated:
+        if boot == -1 and not rotated and not (appended and previous is not None and stamp >= previous):
             continue
-        safe = redact_line(line)
+        safe = redact_line(line, strict=strict)
         if safe is not None and len(safe) <= LIMITS["line"]:
             # Session logs have no priority; a line that says something failed counts as a warning.
             level = "warning" if _FILE_PROBLEM.search(safe) else "info"
@@ -375,8 +403,9 @@ def all_events() -> list[dict]:
     boots = {-1: _boot_events(-1), 0: _boot_events(0)}
     boot_time = _boot_time()
     if boot_time is not None:
-        for name, source, appended in _LOGS:
-            for stamp, event in _file_events(name, source, appended, boot_time):
+        previous = _probe(_previous_boot_time)
+        for name, source, appended, strict in _LOGS:
+            for stamp, event in _file_events(name, source, appended, strict, boot_time, previous):
                 boots[event["boot"]].append((stamp, event))
     events = []
     for rows in boots.values():
@@ -411,6 +440,17 @@ def recent_events(limit=200) -> list[dict]:
     return select_events(all_events(), limit)
 
 
+def state_events() -> list[dict]:
+    """What the handheld is doing now, as lines without a time in a group of their own."""
+    events = []
+    for line in state.lines(_command, _probe):
+        safe = redact_line(line, strict=False)
+        if safe is not None and len(safe) <= LIMITS["line"]:
+            events.append({"source": "handtop", "line": safe, "boot": 0, "time": None, "level": "info",
+                           "group": STATE_GROUP})
+    return events
+
+
 def draft(kind, area=None, stats=None) -> dict:
     """Build a draft without assigning a report ID or creation time. The area is an optional tag.
     stats, if given, receives how many event lines were found and how many fit ("available", "included")."""
@@ -424,9 +464,12 @@ def draft(kind, area=None, stats=None) -> dict:
         overhead = _json_size({**report, "report_id": "0" * 36, "created": "0001-01-01T00:00:00.000000Z"})
         # Reserve four bytes per character so a full-length title and description still fit.
         remaining = LIMITS["body"] - overhead - 4 * (LIMITS["title"] + LIMITS["text"])
+        # The state always fits: it is the one part that says what was plugged in and switched on.
+        now = state_events()
+        remaining -= sum(_json_size(event) + 1 for event in now)
         events = all_events()
-        report["events"] = select_events(events, budget=max(0, remaining))
+        report["events"] = now + select_events(events, LIMITS["events"] - len(now), max(0, remaining))
         if stats is not None:
-            stats.update(available=len(events), included=len(report["events"]))
+            stats.update(available=len(now) + len(events), included=len(report["events"]))
         report["title"] = f"Problem on {device['model'] or 'unknown model'}"
     return report

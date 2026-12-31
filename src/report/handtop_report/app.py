@@ -16,6 +16,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 from . import collect, fallback, queue, render, send  # noqa: E402
 from .format import AREAS, validate  # noqa: E402
+from .redact import private_text  # noqa: E402
 from .ui_widgets import Editor, Page, button, label, text_error  # noqa: E402
 
 # Optional category on the details page: the user's guess at the area, not the cause ("other" is none).
@@ -29,8 +30,8 @@ CSS = b"""
 .rp-section { font-size: 0.85em; font-weight: bold; opacity: 0.75; }
 .rp-dim { opacity: 0.72; }
 .rp-mono { font-family: monospace; font-size: 0.85em; }
-.rp-error { color: #e5484d; }
-.rp-warning { color: #d4880f; }
+.rp-error { color: mix(@theme_fg_color, #e5484d, 0.7); }
+.rp-warning { color: mix(@theme_fg_color, #d4880f, 0.45); }
 .rp-banner { border: 1px solid #d4880f; border-radius: 6px; padding: 8px; }
 .rp-event { padding: 0 4px; min-height: 0; }
 """
@@ -504,9 +505,11 @@ class App:
             page.put(label("No system logs were found."))
         boot = group = None
         for event, original in zip(events, self.event_lines):
-            if event["boot"] != boot:
-                boot, group = event["boot"], None
-                page.put(styled(label("Previous boot" if boot == -1 else "This boot"), "rp-section"))
+            now = event["group"] == collect.STATE_GROUP
+            if (event["boot"], now) != boot:
+                boot, group = (event["boot"], now), None
+                page.put(styled(label("Right now" if now else "Previous boot" if event["boot"] == -1 else "This boot"),
+                                "rp-section"))
             name = event["group"] or event["source"]
             row = self._event_row(event, original, follows=name == group)
             group = name
@@ -519,12 +522,12 @@ class App:
         """One line: a check box (ticked = included), the time, the group (or an indent under the line
         above from the same group) and the text, coloured by level."""
         line = Gtk.Box(spacing=6)
-        line.pack_start(mono(event["time"] or "--:--:--"), False, False, 0)
-        name = event["group"] or event["source"]
-        group = mono(name + ":")
-        if follows:
-            group.set_opacity(0)   # keeps the width: the text lines up under the first line of the group
-        line.pack_start(group, False, False, 0)
+        if event["group"] != collect.STATE_GROUP:      # "Right now" has no time, and its heading is enough
+            line.pack_start(mono(event["time"] or "--:--:--"), False, False, 0)
+            group = mono((event["group"] or event["source"]) + ":")
+            if follows:
+                group.set_opacity(0)   # keeps the width: the text lines up under the first line of the group
+            line.pack_start(group, False, False, 0)
         text = mono(original, event["level"])
         line.pack_start(text, True, True, 0)
         row = styled(Gtk.CheckButton(), "rp-event")
@@ -555,6 +558,7 @@ class App:
             return
         title, body, labels = render.render(self.draft)
         page.put(styled(label(NOTICE.format(thing=NOTICE_THING[self.kind])), "rp-card"))
+        self._private_notice(page)
         toggle = Gtk.Box(spacing=8)
         toggle.pack_start(label("Show the exact text"), True, True, 0)
         switch = Gtk.Switch()
@@ -575,6 +579,29 @@ class App:
         switch.connect("notify::active", switched)
         page.advance("Submit as public issue", self._submit)
         page.show_all()
+
+    def _private_notice(self, page):
+        """What people type isn't cleaned as the logs are. Say what looks private in it; sending it
+        anyway stays possible."""
+        cleaned, found = {}, []
+        for field in ("title", "text"):
+            cleaned[field], kinds = private_text(self.draft[field])
+            found += [kind for kind in kinds if kind not in found]
+        if not found:
+            return
+
+        def replace():
+            self.draft.update(cleaned)
+            self.preview()
+
+        listed = found[0] if len(found) == 1 else ", ".join(found[:-1]) + " and " + found[-1]
+        # The theme's text colour: amber on Pocket's green can't be read.
+        card = styled(Gtk.Box(spacing=10), "rp-banner")
+        card.pack_start(Gtk.Image.new_from_icon_name("dialog-warning-symbolic", Gtk.IconSize.LARGE_TOOLBAR),
+                        False, False, 0)
+        card.pack_start(label(f"Your text seems to contain {listed}. Anyone will be able to read it."), True, True, 0)
+        card.pack_end(button("Take it out", replace), False, False, 0)
+        page.put(card)
 
     def _formatted(self, title, labels):
         """The issue roughly as GitHub shows it: title, description, device table, events."""
