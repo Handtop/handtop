@@ -18,19 +18,22 @@ KEEP_MS, READ_MS = 1000, 50
 
 class Request:
     """One test, asked for with an id of its own, so an old answer is never taken for a new one."""
+    NAMES = WANT, FEED
 
     def __init__(self, runtime=None, clock=time.monotonic):
-        runtime = runtime or RUNTIME
-        self.want, self.feed = os.path.join(runtime, WANT), os.path.join(runtime, FEED)
+        self.want, self.feed = (os.path.join(runtime or RUNTIME, n) for n in self.NAMES)
         self.clock = clock
         self.id = str(time.monotonic_ns())
         self.last_answer = clock()
         self.keep()
 
+    def text(self):
+        return self.id
+
     def keep(self):
         """Every second: the daemon stops 2 s after the last one."""
         with open(self.want + ".tmp", "w") as f:
-            f.write(self.id + "\n")
+            f.write(self.text() + "\n")
         os.replace(self.want + ".tmp", self.want)
 
     def read(self):

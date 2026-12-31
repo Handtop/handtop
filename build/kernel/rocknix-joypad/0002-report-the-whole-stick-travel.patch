@@ -1,0 +1,69 @@
+Handtop: rocknix-singleadc-joypad (ROCKNIX/rocknix-joypad d02ed13): report the whole travel of the
+analog sticks.
+
+The driver scales each axis to 70 % (abs_*-tuning in the device tree) and then cuts it at +-1800.
+Rolled around its edge, an RG35XX H stick reports an exact square: 1800 straight and 1800 / 1800 on
+the diagonals. A round stick can only do that if its edge lies beyond the corners (1.41 * 1800), so
+full output came long before the end of the push and everything past it was lost, in games too
+(measured with this patch: the edge is at about 3000, so at 60 %).
+
+Fix: cut at 5/3 of that (3000; the 12-bit ADC can't give more than about 2990 after the dead zone and
+the scaling) and announce this as the range of the axes. Values below 1800 stay exactly as they were.
+What counts as full tilt is up to the reader: Handtop's input daemon takes 1800, as before, or the
+reach measured for this stick (docs/services/input-daemon.md, "Stick calibration").
+
+--- a/rocknix-singleadc-joypad.c
++++ b/rocknix-singleadc-joypad.c
+@@ -45,6 +45,8 @@
+ 	int report_type;
+ 	/* input device init value (mV) */
+ 	int max, min;
++	/* reported range: a stick's real reach goes beyond max (Handtop) */
++	int limit;
+ 	/* calibrated adc value */
+ 	int cal;
+ 	/*  adc scale value */
+@@ -470,11 +472,9 @@
+ 		if (adcy->tuning_p && adcy->value > 0)
+ 			adcy->value = ADC_DATA_TUNING(adcy->value, adcy->tuning_p);
+ 
+-		/* Clamp to [min, max] */
+-		adcx->value = adcx->value > adcx->max ? adcx->max : adcx->value;
+-		adcx->value = adcx->value < adcx->min ? adcx->min : adcx->value;
+-		adcy->value = adcy->value > adcy->max ? adcy->max : adcy->value;
+-		adcy->value = adcy->value < adcy->min ? adcy->min : adcy->value;
++		/* Clamp to [-limit, limit] */
++		adcx->value = CLAMP(adcx->value, -adcx->limit, adcx->limit);
++		adcy->value = CLAMP(adcy->value, -adcy->limit, adcy->limit);
+ 
+ 		input_report_abs(poll_dev->input,
+ 			adcx->report_type,
+@@ -665,6 +665,12 @@
+ 			adc->max *= adc->scale;
+ 			adc->min *= adc->scale;
+ 		}
++		/*
++		 * Handtop: max stays what the dead zone and the tuning are
++		 * worked out with, but values up to 5/3 of it are reported.
++		 * Cutting at max lost the outer part of the stick's travel.
++		 */
++		adc->limit = adc->max * 5 / 3;
+ 		adc->invert = false;
+ 
+ 		switch (nbtn) {
+@@ -897,13 +903,13 @@
+ 	for(nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
+ 		struct bt_adc *adc = &joypad->adcs[nbtn];
+ 		input_set_abs_params(input, adc->report_type,
+-				adc->min, adc->max,
++				-adc->limit, adc->limit,
+ 				joypad->bt_adc_fuzz,
+ 				joypad->bt_adc_flat);
+ 		dev_info(dev,
+ 			"SCALE = %d, ABS min = %d, max = %d,"
+ 			" fuzz = %d, flat = %d, deadzone = %d\n",
+-			adc->scale, adc->min, adc->max,
++			adc->scale, -adc->limit, adc->limit,
+ 			joypad->bt_adc_fuzz, joypad->bt_adc_flat,
+ 			joypad->bt_adc_deadzone);
+ 		dev_info(dev,

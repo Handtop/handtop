@@ -19,7 +19,6 @@ on the left.
 
 Mixed into app.App (it uses App's change(), trial(), _register(), _scale() ...)."""
 import os
-import subprocess
 import json
 
 import gi
@@ -29,6 +28,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import actions as A  # noqa: E402
 from . import store  # noqa: E402
+from .calibration import CalibrationMixin  # noqa: E402
 from .combos_macros import ComboMacroMixin  # noqa: E402
 from .links import LinksMixin  # noqa: E402
 
@@ -49,7 +49,7 @@ def _lab(text, dim=False, markup=False, **kw):
     return lab
 
 
-class AdvancedMixin(ComboMacroMixin, LinksMixin):
+class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
     # ---- page --------------------------------------------------------------------------------
     def _advanced_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=6)
@@ -65,9 +65,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         box.pack_start(head, False, False, 0)
         body = Gtk.Box(spacing=6)
         self.adv = Gtk.Stack()
-        self.adv.connect("notify::visible-child-name", lambda *_: self._sticks_watch())
-        side = Gtk.StackSidebar(stack=self.adv)
-        side.set_size_request(118, -1)
+        side = self._sidebar()
         body.pack_start(side, False, False, 0)
         body.pack_start(self.adv, True, True, 0)
         box.pack_start(body, True, True, 0)
@@ -76,16 +74,50 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
                                   ("pointer", "Pointer", self._sec_pointer),
                                   ("sticks", "Sticks", self._sec_sticks), ("scroll", "Scrolling", self._sec_scroll),
                                   ("timing", "Timing", self._sec_timing), ("profiles", "Profiles", self._sec_profiles),
-                                  ("reset", "Reset", self._sec_reset)):
-            if name == "sticks" and not self.sticks:
+                                  ("reset", "Reset", self._sec_reset),
+                                  ("calibration", "Calibration", self._sec_calibration)):
+            if name in ("sticks", "calibration") and not self.sticks:
                 continue
             sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=6)
             make(inner)
             sw.add(inner)
             self.adv.add_titled(sw, name, title)
-        self.stack.connect("notify::visible-child-name", lambda *_: self._sticks_watch())
+            row = Gtk.ListBoxRow()
+            row.name = name
+            row.add(Gtk.Label(label=title, xalign=0, margin=5, margin_start=10))
+            self.adv_list.add(row)
+        self.adv.connect("notify::visible-child-name", self._adv_watch)
+        self.stack.connect("notify::visible-child-name", self._adv_watch)
         return box
+
+    def _sidebar(self):
+        """The sections: the profile's settings (the header names it), then what belongs to the
+        handheld, under a heading. All ten fit the smallest screen."""
+        self.adv_list = Gtk.ListBox()
+        self.adv_list.get_style_context().add_class("sidebar")
+        handheld = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        handheld.pack_start(Gtk.Separator(), False, False, 0)
+        handheld.pack_start(_lab("This handheld", dim=True, margin_start=10, margin_top=4), False, False, 0)
+        handheld.show_all()
+
+        def header(row, _before):
+            if row.name == "calibration":
+                row.set_header(handheld)
+        self.adv_list.set_header_func(header)
+        self.adv_list.connect("row-selected", lambda _l, row: row and self.adv.set_visible_child_name(row.name))
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        sw.set_size_request(118, -1)
+        sw.add(self.adv_list)
+        return sw
+
+    def _adv_watch(self, *_):
+        name = self.adv.get_visible_child_name()
+        for row in self.adv_list.get_children():
+            if row.name == name and not row.is_selected():
+                self.adv_list.select_row(row)
+        self._sticks_watch()
+        self._calibration_watch()
 
     def open_advanced(self):
         if not self.cfg.app_settings:
@@ -270,9 +302,9 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
 
             cb.connect("toggled", lambda b, key=k: None if self._filling_settings else
                        self._user("hardware", key, b.get_active(), b))
-        rc = Gtk.Button(label="Re-center sticks" if two else "Re-center stick", halign=Gtk.Align.START)
-        rc.connect("clicked", lambda *_: subprocess.Popen(["rg35xxh-recenter-sticks"]))
-        inner.pack_start(rc, False, False, 0)
+        cal = Gtk.Button(label="Calibration ›", halign=Gtk.Align.START)
+        cal.connect("clicked", lambda *_: self.adv.set_visible_child_name("calibration"))
+        inner.pack_start(cal, False, False, 0)
         shows = "The circles show each stick" if two else "The circle shows the stick"
         inner.pack_start(_lab(f"{shows} live. Inside the hatched dead zone it does nothing (the dot turns grey); "
                               "the zone follows the slider as you drag. What a stick does is for desktop mode: "
@@ -538,8 +570,10 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
 
     # ---- Reset -------------------------------------------------------------------------------
     def _sec_reset(self, inner):
-        inner.pack_start(_lab("Back to Handtop's defaults. Both run 15 s on trial first.", dim=True),
-                         False, False, 0)
+        text = "Back to Handtop's defaults. Both run 15 s on trial first."
+        if self.sticks:
+            text += " The calibration of the sticks stays: it belongs to this handheld and has its own reset."
+        inner.pack_start(_lab(text, dim=True), False, False, 0)
         b1 = Gtk.Button(label="Reset this profile", halign=Gtk.Align.START)
         b1.connect("clicked", lambda *_: self.trial(store.system_values()))
         inner.pack_start(b1, False, False, 0)

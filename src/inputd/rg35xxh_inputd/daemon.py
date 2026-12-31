@@ -29,7 +29,7 @@ from evdev import ecodes as E
 from evdev import ff
 from gi.repository import GLib
 
-from . import config
+from . import config, sticks
 from . import device_profile
 from . import focus
 from . import macros
@@ -112,6 +112,7 @@ HAPTIC_RESCALE_MIN_S = 0.3
 STICK_WANT, STICK_FEED = "rg35xxh-controls-sticks.want", "rg35xxh-controls-sticks"
 STICK_WANT_MAX_AGE = 2.0       # s: the app refreshes the want flag every second
 TEST_WANT, TEST_FEED = "rg35xxh-controls-test.want", "rg35xxh-controls-test"   # the button test
+CALIB_WANT, CALIB_FEED = "rg35xxh-controls-calibration.want", "rg35xxh-controls-calibration"
 STICK_FEED_TICKS = 3           # write every 3rd 10 ms tick: ~30 times a second     # haptic_strength changes: re-upload the pulses at most this often
 
 
@@ -209,12 +210,21 @@ def _input_device_name(path):
 
 
 class Daemon:
+    # Stick calibration (sticks.py). Replaced as a whole, never changed in place.
+    shapes = {}                 # "left" / "right" -> sticks.Shape in use
+    calib_stamp = calib_until = None
+    stick_raw = {}              # axis name -> driver units around the centre
+    calib_id = calib_phase = None   # the Controls app's Calibration page: its request
+    calib_rec = {}              # side -> sticks.Recorder while the sticks are rolled
+    calib_written = None
+
     def __init__(self):
         self._loop = None
         self.model = device_profile.current()
         self.cfg_stamp = config.stamp()
         cfg = config.load_layers()
         self.trial_until = cfg.trial_until
+        self.app_settings = cfg.app_settings
         self.hw = cfg.hardware
         self.core = Core(cfg.settings, cfg.bindings, stick_axes=())
         self.haptic_scale = self.core.s["haptic_strength"]   # strength step_ids were uploaded at
@@ -498,17 +508,21 @@ class Daemon:
             info = self.absinfo.get(code)
             if not info or info.max == info.min:
                 continue
-            half = (info.max - info.min) / 2.0
+            half = sticks.nominal(info)
             avg = sum(vals) / len(vals)
             steady = (max(vals) - min(vals)) <= 2 * max(info.fuzz, 1) + 8
             if steady and abs(avg) > self.RECENTER_THRESHOLD * half:
                 self.axis_offset[code] = int(round(avg))
             report.append("%s %+d%%" % (HW_AXES[code], round(100 * avg / half)))
         now = time.monotonic()
+        self.stick_raw = {}
         for name in self.core.axes:
             self._run(self.core.axis(name, 0.0, now))
         log.info("re-centre: driver centre re-measured; rest %s; software offsets %s",
                  ", ".join(report), self.axis_offset or "none")
+        self.calib_rec = {side: sticks.Recorder() for side in self.calib_rec}     # from the new centre
+        if self.calib_id is not None:             # the Calibration page says it itself
+            return True
         self._haptic()
         msg = "Sticks re-centered." + (" Correction applied to " + ", ".join(HW_AXES[c] for c in self.axis_offset)
                                        if self.axis_offset else "")
@@ -776,7 +790,7 @@ class Daemon:
                 if ev.type == E.EV_KEY and ev.code in HW_BUTTONS and ev.value in (0, 1):
                     self._run(self.core.button(HW_BUTTONS[ev.code], ev.value == 1, now))
                 elif ev.type == E.EV_ABS and dev is self.gamepad and ev.code in self.absinfo:
-                    self._run(self.core.axis(HW_AXES[ev.code], self._norm(ev.code, ev.value), now))
+                    self._stick_in(ev.code, ev.value, now)
         except BlockingIOError:
             pass
         except OSError as e:
@@ -798,20 +812,109 @@ class Daemon:
                 self._run(self.core.button(name, code in down, now))
         if dev is self.gamepad:
             for code in self.absinfo:
-                self._run(self.core.axis(HW_AXES[code], self._norm(code, dev.absinfo(code).value), now))
+                self._stick_in(code, dev.absinfo(code).value, now)
         log.warning("input events dropped on %s; state read again (changed: %s)",
                     dev.path, ", ".join(changed) or "no buttons")
 
-    def _norm(self, code, value):
+    # ------------------------------------------------------------- sticks
+    def _stick_in(self, code, value, now):
+        """A new value from the driver. Without a calibration each axis is on its own; with one, a
+        stick's two axes make one position, so both can change."""
         info = self.absinfo.get(code)
-        if not info or info.max == info.min:
-            return 0.0
-        value -= self.axis_offset.get(code, 0)
-        mid = (info.max + info.min) / 2.0
-        v = (value - mid) / ((info.max - info.min) / 2.0)
-        if self.hw.get("invert_" + HW_AXES[code]):
-            v = -v
-        return v
+        name = HW_AXES[code]
+        centre = (info.max + info.min) / 2.0 if info else 0.0
+        self.stick_raw = {**self.stick_raw, name: value - self.axis_offset.get(code, 0) - centre}
+        side = next(s for s in sticks.SIDES if name in s)
+        self._stick_out(side, [name] if side[0] not in self.shapes else side[1:], now)
+
+    def _stick_position(self, side):
+        """{axis name: -1..1} of a stick as every mode gets it, before the axis inversion."""
+        side, xn, yn = side
+        x, y = self.stick_raw.get(xn, 0.0), self.stick_raw.get(yn, 0.0)
+        if side in self.shapes:
+            x, y = self.shapes[side].apply(x, y)
+        else:
+            full = {HW_AXES[c]: sticks.nominal(i) for c, i in self.absinfo.items() if i and i.max != i.min}
+            x, y = (max(-1.0, min(1.0, v / full[n])) if n in full else 0.0 for n, v in ((xn, x), (yn, y)))
+        return {xn: x, yn: y}
+
+    def _stick_out(self, side, names, now):
+        pos = self._stick_position(side)
+        if self.calib_phase == "roll":            # being rolled for a measurement: not used
+            if side[0] in self.calib_rec:
+                self.calib_rec[side[0]].add(*(self.stick_raw.get(n, 0.0) for n in side[1:]))
+            pos = dict.fromkeys(pos, 0.0)
+        for name in names:
+            if name in {HW_AXES[c] for c in self.absinfo}:
+                v = pos[name]
+                self._run(self.core.axis(name, -v if self.hw.get("invert_" + name) else v, now))
+
+    def _sticks_refresh(self, now):
+        """The way positions are worked out changed: hand the core the sticks as they are now."""
+        for side in sticks.SIDES:
+            self._stick_out(side, side[1:], now)
+
+    def _calib_reload(self, now):
+        """The calibration files (sticks.py) changed, or a trial ended. Two stat() calls otherwise."""
+        st = (sticks.stamp(), getattr(self, "app_settings", True))
+        if st == self.calib_stamp and not (self.calib_until is not None and sticks.config.trial_clock() >= self.calib_until):
+            return
+        shapes, self.calib_until = sticks.load()
+        self.calib_stamp = (sticks.stamp(), st[1])
+        wide = any(i and sticks.nominal(i) != (i.max - i.min) / 2.0 for i in self.absinfo.values())
+        if not st[1] or not wide:                 # the boot file's rescue switch; a driver that cuts the reach
+            shapes = {}
+        if {k: v.reach for k, v in shapes.items()} != {k: v.reach for k, v in self.shapes.items()}:
+            log.info("stick calibration: %s", ", ".join(shapes) or "none")
+            self.shapes = shapes
+            self._sticks_refresh(now)
+
+    def _calib_check(self, now):
+        """The Controls app's Calibration page: $XDG_RUNTIME_DIR/rg35xxh-controls-calibration.want
+        holds "<id> <phase>" and is touched every second. Phase "roll": the sticks move nothing and are
+        measured; "show": they work, the page only looks. Both are answered in ...-calibration."""
+        path = runtime_flag(CALIB_WANT)
+        want = (None, None)
+        try:
+            if self.absinfo and time.time() - os.stat(path).st_mtime < STICK_WANT_MAX_AGE:
+                with open(path, "rb") as f:
+                    parts = f.read(64).decode("ascii", "replace").split()
+                if len(parts) == 2 and parts[1] in ("roll", "show"):
+                    want = tuple(parts)
+        except OSError:
+            pass
+        if want == (self.calib_id, self.calib_phase):
+            return
+        log.info("calibration page: %s", want[1] or "closed")
+        self.calib_id, self.calib_phase = want
+        self.calib_rec = {s[0]: sticks.Recorder() for s in sticks.SIDES if s[1] in self.core.axes} \
+            if want[1] == "roll" else {}
+        self.calib_written = None
+        self._sticks_refresh(now)
+        if want[0] is None:
+            try:
+                os.unlink(runtime_flag(CALIB_FEED))
+            except OSError:
+                pass
+
+    def _calib_write(self):
+        raw = {n: round(self.stick_raw.get(n, 0.0)) for n in self.core.axes}
+        now = {n: round(v, 3) for s in sticks.SIDES if s[1] in self.core.axes for n, v in self._stick_position(s).items()}
+        wide = any(i and sticks.nominal(i) != (i.max - i.min) / 2.0 for i in self.absinfo.values())
+        data = {"id": self.calib_id, "phase": self.calib_phase, "wide": wide, "raw": raw, "now": now,
+                "calibrated": sorted(self.shapes),
+                "progress": {k: r.progress() for k, r in self.calib_rec.items()},
+                "reach": {k: [round(v) for v in r.reach()] for k, r in self.calib_rec.items() if r.done()}}
+        if data == self.calib_written:
+            return
+        path = runtime_flag(CALIB_FEED)
+        try:
+            with open(path + ".tmp", "w") as f:
+                f.write(json.dumps(data) + "\n")
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            log.warning("calibration page: %s", e)
+        self.calib_written = data
 
     # ---------------------------------------------------------------- lid
     def _read_lid(self):
@@ -931,6 +1034,8 @@ class Daemon:
             if self.absinfo or self.stick_feed:
                 self._stick_feed_check()
             self._test_check(now)
+            self._calib_reload(now)
+            self._calib_check(now)
             self._rec_check()
             self.core.set_osk_visible(self.osk_visible)
             self._focus_check(now)
@@ -939,6 +1044,8 @@ class Daemon:
         self._run(self.core.tick(now))
         if self.test_id is not None and self.ticks % STICK_FEED_TICKS == 0:
             self._test_write(now)
+        if self.calib_id is not None and self.ticks % STICK_FEED_TICKS == 0:
+            self._calib_write()
         return True
 
     def _config_reload(self):

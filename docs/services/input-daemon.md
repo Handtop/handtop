@@ -119,6 +119,15 @@ The daemon waits for a stable edge and uses the current lid position as its base
 - **Dead zones:** `deadzone` is the left stick's, `deadzone_right` the right one's.
 - **Older files** (`config._modernize()`, for every file): `swap_sticks = yes / no` stands for `scroll` + `pointer` or `pointer` + `scroll`, and `deadzone` without `deadzone_right` counts for both. A new name in the same file wins; between files the usual order decides, so `swap_sticks = no` in the boot file still undoes a profile's swap. With fewer than two sticks a swap means nothing. The Controls app writes the old line next to swapped roles, for v0.6.5, and `Layered.lock_lines` tells it which line of the boot file to name.
 
+## Stick calibration
+
+How far each stick of this handheld reaches, in 32 directions, and its use as the stick's edge (`sticks.py`). It is per handheld, not per profile, and applies in every mode. The [Controls app](../apps/controls.md#calibration) measures and saves it.
+
+- **Position:** `_stick_in()` takes a value from the driver minus the centre correction (re-centring). With a calibration, the stick's two axes make one position, which is divided by the reach in its direction (in proportion between two measured directions, full at 98 % of it): the edge is a circle of 1.0. Without one, each axis is full at 1800 by itself, as before the driver reported more ([kernel.md](../kernel.md)). Axis inversion comes after, then the core: dead zones, curves and roles, or the pad.
+- **File:** `~/.config/rg35xxh/controls/sticks.json`: `version`, `unit`, `range`, `sticks` (`left` / `right`: 32 numbers in driver units, starting right and going down). `unit` is a hash of the handheld's serial number: a card moved to another handheld ignores the file and leaves it there. Not used either in rescue mode (`use_app_settings = no`), or with a driver that still cuts at 1800 (after an update, until the restart). A file or a stick that doesn't make sense counts as no calibration.
+- **Trial:** `$XDG_RUNTIME_DIR/rg35xxh-controls-calibration-trial.json`, the same with `expires` (`config.trial_clock()`), replaces the file while the app asks to keep it; the daemon deletes it when its time is up.
+- **Measuring:** the app writes `<id> <phase>` to `rg35xxh-controls-calibration.want` and touches it every second. Phase `roll`: the sticks move nothing and a `Recorder` collects them. A direction is measured once the stick has passed it twice, near the edge the other directions show; its reach is the median of the passes. Phase `show`: the sticks work and the page only looks. The answer, at most 30 times a second and only when it changes, is one JSON line in `rg35xxh-controls-calibration`: `raw` (driver units), `now` (positions), `progress` (0–2 per direction), `reach` of each finished stick, `calibrated`, `wide` (the driver reports the whole travel). When the app goes away, the sticks work again after 2 s.
+
 ## Settings layers and live reload
 
 Per key, the last layer that sets it wins (`config.py`, `load_layers()`):

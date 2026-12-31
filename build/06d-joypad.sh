@@ -1,10 +1,11 @@
 #!/bin/bash
 # Gamepad and vibration motor driver: rebuild ROCKNIX's rocknix-singleadc-joypad.ko (the exact
-# rocknix-joypad version ROCKNIX $ROCKNIX_VERSION ships) with our fix and install it over
+# rocknix-joypad version ROCKNIX $ROCKNIX_VERSION ships) with our fixes and install it over
 # ROCKNIX's copy. See docs/kernel.md and build/kernel/rocknix-joypad/*.patch.
 #
 # Why: its force-feedback callback took a mutex in atomic context; a change of vibration strength
-# could then lock up the whole handheld with the motor running (2026-10-28).
+# could then lock up the whole handheld with the motor running (2026-10-28). And it cut off the
+# outer part of the sticks' travel, which the stick calibration needs.
 # Needs the ROCKNIX kernel tree built by 06b-cedrus.sh (same tree, so symbol versions match).
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
@@ -31,6 +32,8 @@ tar xf "$f" -C "$M" --strip-components=1
 for p in "$TOP"/build/kernel/rocknix-joypad/*.patch; do patch -d "$M" -p1 -s --forward < "$p"; done
 grep -q "Handtop: ff-memless calls this in atomic context" "$M/rocknix-singleadc-joypad.c" \
   || die "the rumble patch did not apply (build/kernel/rocknix-joypad/)"
+grep -q "adc->limit = adc->max \* 5 / 3" "$M/rocknix-singleadc-joypad.c" \
+  || die "the stick travel patch did not apply (build/kernel/rocknix-joypad/)"
 make -C "$T" -s M="$M" DEVICE=H700 modules
 KO="$M/rocknix-singleadc-joypad.ko"
 

@@ -42,11 +42,23 @@ The header names the profile these settings belong to. Sections on the left:
 | Combinations | first + second button → an action (below) |
 | Macros | step lists, built here or recorded (below) |
 | Pointer | D-pad speed (share of the stick's top speed), acceleration curve in detail (Off / Normal / Precise = 1 / 2 / 3), speed on a monitor (100 % = as far across a big screen as across the handheld's), a test area with ten dots to click |
-| Sticks | the sticks live (the input daemon's stick feed, only while this section is shown): the dead zone drawn hatched with its size, the dot grey while inside it; [what each stick does](#what-each-stick-does) and its dead zone, **Swap sticks** (two sticks only), invert each axis, Re-center |
+| Sticks | the sticks live (the input daemon's stick feed, only while this section is shown): the dead zone drawn hatched with its size, the dot grey while inside it; [what each stick does](#what-each-stick-does) and its dead zone, **Swap sticks** (two sticks only), invert each axis |
 | Scrolling | scroll curve (higher: a small push already scrolls quickly; 0: even), the scroll test page |
 | Timing | hold Start to leave gamepad mode; Power: hold to shut down and the longest tap (a tap is kept at least 0.5 s shorter than the hold, so the power menu stays reachable); Volume repeat delay and speed |
 | Profiles | Use (on trial, below), **Apps…** (auto-switch, below), New, Duplicate, Rename (the on-screen keyboard comes up for names; links follow), Delete (not the profile in use; its links go too), Export / Import as a `.conf` file. Profiles with linked apps show "· N apps" |
 | Reset | this profile, or everything (the other profiles are deleted once the reset is kept) |
+
+Below them, under **This handheld**: **[Calibration](#calibration)**, on models with sticks. It isn't part of any profile, and Reset leaves it alone.
+
+## Calibration
+
+Measures how far each stick really goes, in every direction, and makes that its edge. The whole push counts then, and the edge is a circle. Uncalibrated, a stick reaches its full effect well before its edge, and further on the diagonals than straight. It belongs to the handheld: every profile has it, and so do games and External Controller modes.
+
+1. **Calibrate…**, then let go of the sticks for 3 seconds while they are re-centered.
+2. Roll each stick slowly around its edge, at least twice. Its ring fills: pale after the first time around, bright when a direction is measured. The sticks move nothing meanwhile; the D-pad and A still work the pointer. **Only the finished stick** goes on with one.
+3. **Keep or Undo** within 30 seconds; without Keep it is undone. The dashed outline is the shape games got before. Roll the sticks once more: the line they draw should follow the circle. The captions say how far from round the shape was, and is now.
+
+The page shows the sticks live on a grid. **Re-center** is here too (for a pointer that drifts, [recenter-sticks.md](recenter-sticks.md)), and **Reset** goes back to uncalibrated sticks, with the same 30 seconds. After the update that brings it, calibration waits for the restart that starts the new stick driver, and the page says so. How it works: [input daemon](../services/input-daemon.md#stick-calibration).
 
 ## What each stick does
 
@@ -123,11 +135,13 @@ A profile can be linked to apps (Advanced → Profiles → **Apps…** → **Add
 |---|---|
 | `~/.config/rg35xxh/controls/<profile>.conf` | a profile: only what differs from `/etc/rg35xxh/input.conf` (INI, same keys) |
 | `~/.config/rg35xxh/controls/active` | the profile in use (one line; `default` if missing) |
+| `~/.config/rg35xxh/controls/sticks.json` | the sticks' calibration, for this handheld only |
 | `~/.config/rg35xxh/controls/apps.json` | auto-switch links, `{"<app id>": "<profile>"}` |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-windows.json` | open windows, the app in front and the linked profile in use (written by the input daemon, for the picker) |
 | `~/.config/rg35xxh/controls/macros/<name>.macro` | macros |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-trial.conf` | a change on trial (deleted by the daemon when its time is up) |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-sticks(.want)` | the live stick feed (Sticks section) |
+| `$XDG_RUNTIME_DIR/rg35xxh-controls-calibration(.want)`, `-trial.json` | the Calibration page and a calibration on trial |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-test(.want)` | the button test |
 | `$XDG_RUNTIME_DIR/rg35xxh-haptic-preview` | vibration preview request |
 | `$XDG_RUNTIME_DIR/rg35xxh-macro-rec.json`, `.status` | macro recording |
@@ -140,4 +154,4 @@ Follows the current theme like every Handtop app (GTK widgets; the handheld draw
 
 ## Tests
 
-`src/controls/tests` (profiles, trials, export / import, action names, app links, the drawing, the button test) and the input daemon's `src/inputd/tests` (layers, live reload, trial expiry, the new bindings, combinations, macros, recording, auto-switch, the focus watcher's protocol handling), both run by CI and the image build.
+`src/controls/tests` (profiles, trials, export / import, action names, app links, the drawing, the button test, calibration) and the input daemon's `src/inputd/tests` (layers, live reload, trial expiry, the new bindings, combinations, macros, recording, auto-switch, the focus watcher's protocol handling), both run by CI and the image build.
