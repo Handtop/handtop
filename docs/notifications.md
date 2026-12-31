@@ -62,7 +62,7 @@ What happens in each case (what is said, when, and when not) is in the page of t
 | USB | `<type> connected` / `disconnected` | [services/device-notify.md](services/device-notify.md) |
 | Files | SD card or USB drive inserted (tap: open in Files), removed, removed without ejecting | [apps/files.md](apps/files.md) |
 | Sound | "Sound plays on …", "Reduced sound quality", "Play sound on …?" (tap: yes) | [apps/sound.md](apps/sound.md) |
-| Display | "Monitor disconnected", the layout chosen, a mode the monitor didn't accept | [apps/display.md](apps/display.md) |
+| Display | "Monitor disconnected", the layout chosen, a mode the monitor didn't accept, a display that can't be identified | [apps/display.md](apps/display.md) |
 | Battery | "Charging", "Charger unplugged", "Fully charged", battery low, the shutdown countdown, Battery saver on / off | [services/device-notify.md](services/device-notify.md), [apps/power-menu.md](apps/power-menu.md) |
 | Input daemon | Re-center sticks, "Controls restarted" | [apps/recenter-sticks.md](apps/recenter-sticks.md), [services/input-daemon.md](services/input-daemon.md) |
 | External Controller | A mode started or could not start | [apps/external-controller.md](apps/external-controller.md) |

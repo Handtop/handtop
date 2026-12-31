@@ -12,7 +12,7 @@
                                               monitor was unplugged, also a "Monitor disconnected" toast)
   rg35xxh-display osk on|off                  monitor mode: wake the handheld screen for the keyboard
   rg35xxh-display status                      print mode, docked yes/no
-  rg35xxh-display --preview FILE [--undocked] [--mode M] [--confirm] [--select M] [--rotation R]
+  rg35xxh-display --preview FILE [--undocked|--4k|--no-id] [--mode M] [--confirm] [--select M] [--rotation R]
                                               picker as PNG (current theme); --select/--rotation:
                                               a layout or rotation chosen but not applied yet
 
@@ -322,6 +322,22 @@ def mode_args(ext, spec=None, transform=None):
     if transform is not None:
         args.extend(("--transform", transform))
     return args
+
+
+def suggested_spec(ext):
+    """The mode marked "recommended": the preferred one, but 1080p at 60 Hz on a 4K screen, where
+    the H700 can show the desktop but not move it smoothly. The default stays the preferred mode."""
+    pref = preferred_spec(ext)
+    if not is_4k(pref):
+        return pref
+    full = [md for md in ext["modes"] if (md["width"], md["height"]) == (1920, 1080)
+            and abs(md["refresh"] - 60) < 0.1]
+    return mode_spec(min(full, key=lambda md: abs(md["refresh"] - 60))) if full else pref
+
+
+def is_4k(spec):
+    p = parse_spec(spec)
+    return bool(p) and p[0] * p[1] >= 3840 * 2160
 
 
 def resolutions(ext):
@@ -700,9 +716,20 @@ def model_name(ext):
         or ext["name"]
 
 
+NO_ID = "This display can't be identified, so only basic resolutions work. Try another HDMI cable."
+
+
+def unidentified(ext):
+    """The display's ID (EDID) could not be read, so only basic modes are listed. In every case
+    seen so far it was a bad cable (a missing 5 V, too, until the HDMI 5 V module)."""
+    return bool(ext) and all(str(ext.get(k) or "").lower() in ("", "unknown") for k in ("make", "model"))
+
+
 def describe(ext):
     if not ext:
         return None
+    if unidentified(ext):
+        return "Not identified: only basic resolutions work. Try another HDMI cable."
     return "  ·  ".join(x for x in (model_name(ext), spec_text(wanted_spec(ext) or "")) if x)
 
 
@@ -905,7 +932,8 @@ def render(cr, st, P, width, height):
 
 def render_main(cr, st, P, layout):
     text(cr, "External display", MARGIN, 32, 22, P["text"], bold=True)
-    text(cr, st["info"] or "Not connected. Your choice applies when one is.", MARGIN, 54, 13, P["dim"])
+    text(cr, st["info"] or "Not connected. Your choice applies when one is.", MARGIN, 54, 13,
+         P["text"] if unidentified(st.get("ext")) else P["dim"])
     for i, m in enumerate(MODES):
         x, y, w, h = layout.card_rect(i)
         hot = st.get("hover") == ("card", i)
@@ -939,20 +967,23 @@ def render_main(cr, st, P, layout):
     text(cr, "Refresh rate", layout.rate_list[0] + 2, LIST_Y - 8, 12, P["dim"], bold=True)
     if ext and st.get("res_sel") is not None:
         res = resolutions(ext)
-        _, _, rates, pr = res[st["res_sel"]]
-        listbox(cr, st, "res", layout.res_list, [(f"{w} x {h}", "recommended" if p is not None else "")
-                                         for w, h, _r, p in res], st["res_sel"], P)
+        rw, rh, rates, _ = res[st["res_sel"]]
+        pref, best = preferred_spec(ext), parse_spec(suggested_spec(ext))
+        notes = {parse_spec(pref)[:2]: "native", best[:2]: "recommended"} if best else {}
+        listbox(cr, st, "res", layout.res_list, [(f"{w} x {h}", notes.get((w, h), "")) for w, h, _r, _p in res],
+                st["res_sel"], P)
         ri = next((i for i, r in enumerate(rates) if abs(r - st["rate_sel"]) < 0.01), 0)
         rate_items = []
         for r in rates:
             rr = round(r, 2)
             rate_items.append((f"{int(rr) if rr == int(rr) else rr} Hz",
-                               "*" if pr is not None and abs(r - pr) < 0.01 else ""))
+                               "*" if best and best[:2] == (rw, rh) and abs(r - best[2]) < 0.01 else ""))
         listbox(cr, st, "rate", layout.rate_list, rate_items, ri, P)
         button(cr, st, "test", layout.test, "Test", P, primary=True, enabled=candidate(st) is not None)
-        pref = preferred_spec(ext)
-        if pref:
-            text(cr, "* recommended:\n" + spec_text(pref), layout.test[0] + 2, layout.test[1] + 66, 11, P["dim"])
+        if best:
+            why = "\nSmoother than 4K,\neasier to read." if is_4k(pref) and best != parse_spec(pref) else ""
+            text(cr, "* recommended:\n" + spec_text(suggested_spec(ext)) + why,
+                 layout.test[0] + 2, layout.test[1] + 66, 11, P["dim"])
     else:
         for rect in (layout.res_list, layout.rate_list):
             rrect(cr, *rect, 8)
@@ -1396,7 +1427,9 @@ def run_picker(auto):
         # One toast for what changed, after the final layout, so it shows on the screen in use (a
         # toast while the picker is open shows on the handheld for 2.5 s while you look at the
         # monitor, 2026-11-06).
-        if choice or st.get("kept"):
+        if auto and unidentified(external(outs)):
+            notify_later(NO_ID, ms=10000)         # says more than the layout, which is in sight
+        elif choice or st.get("kept"):
             m = choice or st["current"]
             if result := result_text(m, outs):
                 notify_later(result)
@@ -1606,7 +1639,7 @@ def run_picker(auto):
     return done["lost"]
 
 
-def preview(path, docked, m, confirm=False, select=None, rotation=None):
+def preview(path, docked, m, confirm=False, select=None, rotation=None, kind=None):
     import cairo
     rates = {(1920, 1080): [240, 165, 120, 119.88, 60, 59.94, 50], (1680, 1050): [119.99, 84.94, 74.89, 59.88],
              (1600, 900): [60], (1440, 900): [119.85, 59.9], (1366, 768): [59.79], (1280, 1024): [75.03, 60.02],
@@ -1615,6 +1648,16 @@ def preview(path, docked, m, confirm=False, select=None, rotation=None):
            "transform": "normal",
            "modes": [{"width": w, "height": h, "refresh": r, "preferred": (w, h, r) == (1920, 1080, 60)}
                      for (w, h), rs in rates.items() for r in rs]} if docked else None
+    if ext and kind == "4k":
+        for md in ext["modes"]:
+            md["preferred"] = False
+        ext["modes"][:0] = [{"width": 3840, "height": 2160, "refresh": r, "preferred": r == 60}
+                            for r in (60, 59.94, 50, 30)]
+    elif ext and kind == "no-id":
+        ext.update(make=None, model=None, serial=None,
+                   modes=[{"width": w, "height": h, "refresh": r} for w, h, r in
+                          ((1024, 768, 60.004), (800, 600, 60.317), (800, 600, 56.25),
+                           (848, 480, 60), (640, 480, 59.94))])
     outs = outputs()
     w, h = logical_size(outs.get(INTERNAL, {}), panel_mode(outs))
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
@@ -1626,7 +1669,7 @@ def preview(path, docked, m, confirm=False, select=None, rotation=None):
         st["selected"] = MODES.index(select)
         st["remaining"] = None
     sync_selection(st)
-    if ext:
+    if ext and not kind:
         st["rate_scroll"] = 2
     if rotation and ext and layout_of(st) != "mirror":
         st["rotation_sel"] = rotation
@@ -1678,7 +1721,8 @@ def main(argv):
     elif cmd == "--preview" and len(argv) > 2:
         m = argv[argv.index("--mode") + 1] if "--mode" in argv else "monitor"
         opt = lambda name: argv[argv.index(name) + 1] if name in argv else None
-        preview(argv[2], "--undocked" not in argv, m, "--confirm" in argv, opt("--select"), opt("--rotation"))
+        preview(argv[2], "--undocked" not in argv, m, "--confirm" in argv, opt("--select"), opt("--rotation"),
+                "4k" if "--4k" in argv else "no-id" if "--no-id" in argv else None)
     else:
         print(__doc__.strip())
         return 2

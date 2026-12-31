@@ -773,3 +773,46 @@ def test_no_sound_helper_without_the_sound_card(monkeypatch, tmp_path):
     (tmp_path / "HDMI").mkdir()
     display.sound("display-gone")
     assert started == [["/usr/local/bin/handtop-sound", "display-gone"]]
+
+
+# ---- a display without an ID, and the recommended mode on 4K screens
+def screen(*modes, preferred=None, **fields):
+    ext = monitor(1024, 768)
+    ext["modes"] = [{"width": w, "height": h, "refresh": r, "preferred": (w, h, r) == preferred,
+                     "current": i == 0} for i, (w, h, r) in enumerate(modes)]
+    return ext | fields
+
+
+UHD = (3840, 2160, 60.0)
+
+
+@pytest.mark.parametrize("modes,preferred,suggested,default", [
+    # 4K: 1080p at 60 Hz is recommended (60.000, not the 59.940 next to it), 4K stays the default.
+    ([UHD, (1920, 1080, 59.94), (1920, 1080, 60.0)], UHD, "1920x1080@60.000", "3840x2160@60.000"),
+    ([UHD, (1920, 1080, 59.94)], UHD, "1920x1080@59.940", "3840x2160@60.000"),
+    ([UHD, (1920, 1080, 50.0)], UHD, "3840x2160@60.000", "3840x2160@60.000"),
+    ([(2560, 1440, 60.0), (1920, 1080, 60.0)], (2560, 1440, 60.0), "2560x1440@60.000", "2560x1440@60.000"),
+    ([(1920, 1080, 240.0), (1920, 1080, 60.0)], (1920, 1080, 240.0), "1920x1080@240.000", "1920x1080@240.000"),
+    ([(1680, 1050, 59.88), (1280, 720, 60.0)], None, None, "1680x1050@59.880"),
+])
+def test_recommended_mode_and_default(modes, preferred, suggested, default):
+    ext = screen(*modes, preferred=preferred)
+    assert display.suggested_spec(ext) == suggested
+    assert display.default_spec(ext) == default
+
+
+@pytest.mark.parametrize("fields,missing", [
+    ({"make": None, "model": None, "serial": None}, True),
+    ({"make": "Unknown", "model": "Unknown", "serial": "Unknown"}, True),
+    ({"make": "Samsung", "model": None, "serial": None}, False),
+    ({}, False),
+])
+def test_display_without_an_id_is_told_apart(fields, missing):
+    ext = screen((1024, 768, 60.0), **fields)
+    assert display.unidentified(ext) is missing
+    assert ("HDMI cable" in display.describe(ext)) is missing
+
+
+def test_no_display_is_not_an_unidentified_one():
+    assert not display.unidentified(None)
+    assert display.describe(None) is None
