@@ -505,6 +505,7 @@ textview text selection, entry selection, menuitem:hover, modelbutton:hover {{
 }}
 row:selected label, menuitem:hover label {{ color: {W}; }}
 check:checked, radio:checked, switch:checked {{ background-image: none; background-color: {R}; border-color: {R}; }}
+switch:disabled {{ opacity: 0.45; }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {R}; border-color: {R}; }}
 levelbar block.filled {{ background-image: none; background-color: {R}; border-color: {R}; }}
 notebook > header tab:checked {{ box-shadow: inset 0 -3px {R}; }}

@@ -985,6 +985,7 @@ radio {{ border-radius: 50%; }}
 switch {{ background-color: #ffffff; background-image: none; {SUNKEN} }}
 switch:checked {{ background-color: #000080; }}
 switch slider {{ background-color: #c0c0c0; background-image: none; {RAISED} }}
+switch:disabled {{ opacity: 0.45; }}
 notebook > header tab {{ background-color: #c0c0c0; {RAISED} border-bottom: none; margin: 0 1px; }}
 notebook > header tab:checked {{ background-color: #c0c0c0; background-image: linear-gradient(#000080, #000080);
   background-size: 100% 3px; background-position: 0 0; background-repeat: no-repeat; padding-bottom: 6px; }}

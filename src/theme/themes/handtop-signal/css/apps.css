@@ -18,6 +18,7 @@ textview text selection, entry selection, menuitem:hover, modelbutton:hover {
 }
 row:selected label, menuitem:hover label { color: #ffffff; }
 check:checked, radio:checked, switch:checked { background-image: none; background-color: #e8321d; border-color: #e8321d; }
+switch:disabled { opacity: 0.45; }
 progressbar progress, scale highlight { background-image: none; background-color: #e8321d; border-color: #e8321d; }
 levelbar block.filled { background-image: none; background-color: #e8321d; border-color: #e8321d; }
 notebook > header tab:checked { box-shadow: inset 0 -3px #e8321d; }

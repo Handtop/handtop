@@ -23,7 +23,8 @@ Mark each step **works**, **doesn't work**, **not tested**, or "not on this mode
 6. **Wi-Fi and Bluetooth.** Open a web page in the Web Browser. Pair a Bluetooth controller,
    headphones or a mouse (taskbar → Bluetooth icon).
 7. **Sound.** A sound from the speaker (Music or Videos), then headphones if you have them; the
-   volume keys change it.
+   volume keys change it. In Apps → Sound, **Left, right** must say both words ("front left", "front
+   right"), also on a model with one speaker.
 8. **Sleep.** Tap power → **Sleep**: the screen goes off; tap power again: it wakes. If your model has a
    lid, close and open it. Then let the screen time out on its own.
 9. **Power.** The battery icon shows a sensible level and changes while charging. Turn Battery

@@ -31,6 +31,8 @@ profile. Each field that is set needs a `[sources]` entry.
 | Platform | `leds.power`, `leds.status` | LED function suffixes such as `"power"` and `"status"` |
 | Model | `outputs.rgb_leds` | Boolean indicating the presence of RGB stick LEDs |
 | Model | `outputs.hdmi_5v` | Optional. `true` loads the module that feeds the HDMI port on battery ([docs/kernel.md](../../docs/kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery)). Left out, HDMI works as the device tree sets it up |
+| Model | `outputs.speakers` | Optional. `1` or `2`. With 1, left and right are mixed on the speaker ([docs/apps/sound.md](../../docs/apps/sound.md#one-speaker)). Left out: 2 |
+| Model | `usb.ports[].label` | Optional. What the case calls the port (`"OTG2/DC"`) |
 
 Run `tools/profiles/check.py` from the repository root. Pass `--root DIR` to
 check another profile tree against the same repository evidence and defaults.
@@ -52,6 +54,9 @@ as `handtop-profile`. In a test, set `HANDTOP_MODEL_FILE` and
   640×480. Pass the decoded list to skip the command in tests.
 - `has_sticks()` reads the model's stick count and defaults to true when the
   profile is unavailable.
+- `speaker_count()` reads the model's speakers and defaults to 2.
+- `otg_port()` names the port that connects to a PC, for a sentence: "Right
+  USB-C port (OTG2/DC)", or "USB-C port" on a model with one port.
 - `led_path(function)` looks up a function declared by the platform, matching
   a literal `:<function>` suffix under `/sys/class/leds`. It returns `None`
   when there is no match. `HANDTOP_SYSFS_ROOT` replaces `/sys` in tests.

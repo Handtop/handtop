@@ -14,7 +14,7 @@ FACTS_NAME = "h700-20261001-facts.json"
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _GPIO_PINS = {"h700": {"PE6"}}
 _IDENTITY_KEYS = {"schema", "id", "name", "platform"}
-_OPTIONAL_KEYS = {"sources", "unconfirmed", "boot.check", "outputs.hdmi_5v"}
+_OPTIONAL_KEYS = {"sources", "unconfirmed", "boot.check", "outputs.hdmi_5v", "outputs.speakers", "usb.ports.label"}
 
 
 def _is_id(value):
@@ -102,7 +102,8 @@ _MODEL_FIELDS = {
 }
 _MODEL_FIELDS_V2 = {
     **_MODEL_FIELDS,
-    "outputs": {**_MODEL_FIELDS["outputs"], "rgb_leds": _BOOL, "hdmi_5v": _BOOL},
+    "outputs": {**_MODEL_FIELDS["outputs"], "rgb_leds": _BOOL, "hdmi_5v": _BOOL,
+                "speakers": ("expected 1 or 2", lambda v: type(v) is int and v in (1, 2))},
 }
 _VARIANT_FIELDS = {"dtb": ("expected a .dtb filename", _dtb_name)}
 _USB_PORT_FIELDS = {
@@ -110,6 +111,7 @@ _USB_PORT_FIELDS = {
     "role": ('expected "host" or "otg"', lambda v: v in ("host", "otg")),
     "host_mode": ('expected "on" or "off"', lambda v: v in ("on", "off")),
 }
+_USB_PORT_FIELDS_V2 = {**_USB_PORT_FIELDS, "label": _STRING}
 _SAFE_VALUES = {
     "input.sticks": 0,
     "input.l3_r3": False,
@@ -137,7 +139,7 @@ class _Checks:
         for field, rule in rules.items():
             key = prefix + "." + field if prefix else field
             if field not in data:
-                if key not in _OPTIONAL_KEYS:
+                if re.sub(r"\[\d+\]", "", key) not in _OPTIONAL_KEYS:
                     self.error(key, "missing required key")
             elif isinstance(rule, dict):
                 self.fields(data[field], rule, key)
@@ -239,7 +241,7 @@ def _check_boot(checks, boot, platform_id, unconfirmed, dtbs):
             checks.error("boot.check.pin", f"{pin!r} is not allowed on {platform_id}")
 
 
-def _check_usb(checks, usb):
+def _check_usb(checks, usb, fields):
     ports = usb.get("ports")
     if not isinstance(ports, list):
         checks.error("usb.ports", "expected an array of port tables")
@@ -247,13 +249,14 @@ def _check_usb(checks, usb):
         checks.claims["usb.ports"] = ports
     else:
         for index, port in enumerate(ports):
-            checks.fields(port, _USB_PORT_FIELDS, f"usb.ports[{index}]")
+            checks.fields(port, fields, f"usb.ports[{index}]")
 
 
 def _check_model(path, data, platform, evidence, dtbs, errors):
     checks = _Checks(path, errors)
     schema = data.get("schema")
-    checks.fields(data, _MODEL_FIELDS_V2 if type(schema) is int and schema == 2 else _MODEL_FIELDS)
+    second = type(schema) is int and schema == 2
+    checks.fields(data, _MODEL_FIELDS_V2 if second else _MODEL_FIELDS)
     checks.filename(data)
     platform_id = data.get("platform")
     if _is_id(platform_id):
@@ -274,7 +277,7 @@ def _check_model(path, data, platform, evidence, dtbs, errors):
         _check_boot(checks, boot, platform_id, data.get("unconfirmed"), dtbs)
     usb = data.get("usb")
     if isinstance(usb, dict) and "ports" in usb:
-        _check_usb(checks, usb)
+        _check_usb(checks, usb, _USB_PORT_FIELDS_V2 if second else _USB_PORT_FIELDS)
     checks.provenance(data, evidence, check_omitted=isinstance(boot, dict) and "check" not in boot)
 
 

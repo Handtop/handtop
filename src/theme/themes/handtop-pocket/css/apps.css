@@ -29,6 +29,7 @@ row:selected label, menuitem:hover label { color: #9bbc0f; }
 check, radio, switch { background-image: none; background-color: #9bbc0f; border: 2px solid #0f380f; }
 check:checked, radio:checked, switch:checked { background-color: #0f380f; color: #9bbc0f; }
 switch slider { background-image: none; background-color: #8bac0f; border: 2px solid #0f380f; }
+switch:disabled { opacity: 0.45; }
 scrollbar { background-color: #8bac0f; border: none; }
 scrollbar slider { background-color: #306230; border: 2px solid #8bac0f; min-width: 8px; min-height: 8px; }
 progressbar trough, scale trough { background-image: none; background-color: #8bac0f; border: 2px solid #0f380f; }

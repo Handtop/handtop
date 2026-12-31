@@ -42,7 +42,7 @@ WAKE_FILE = os.path.join(RUNTIME, "rg35xxh-extpad-wake")   # written by the inpu
 DARK_FLAG = os.path.join(RUNTIME, "rg35xxh-extpad-dark")   # exists while the display is off
 sys.path.insert(0, "/usr/local/lib/handtop-profile")
 try:
-    from handtop_profile.display import internal_output, internal_size
+    from handtop_profile.display import internal_output, internal_size, otg_port
 except ImportError:
     print("rg35xxh-controller-screen: display profile helper unavailable, using panel defaults", file=sys.stderr)
 
@@ -51,6 +51,9 @@ except ImportError:
 
     def internal_size(outputs=None):
         return 640, 480
+
+    def otg_port():
+        return "USB-C port"
 OUTPUT = internal_output()
 # The handheld drawing and selected model are shared with the Controls app.
 sys.path.insert(0, "/usr/local/lib/rg35xxh-controls")
@@ -98,10 +101,10 @@ STATE_TEXT = {
     "pairing": ("Ready to pair", "On your PC or phone: Bluetooth > Add device > \"Handtop (Xbox)\""),
     "waiting": ("Waiting for Bluetooth connection…", "Paired devices reconnect. New: Add device > \"Handtop (Xbox)\""),
     "connected": ("Connected to {dev}", None),
-    "cable": ("Connect the USB cable", "Right USB-C port (OTG2/DC) to the PC; the handheld charges meanwhile"),
+    "cable": ("Connect the USB cable", otg_port() + " to the PC; the handheld charges meanwhile"),
     None: ("Starting…", None),
 }
-SWITCH_CABLE_HINT = "Right USB-C port to the Switch dock (USB-A), or through a USB-C OTG adapter"
+SWITCH_CABLE_HINT = otg_port().split(" (")[0] + " to the Switch dock (USB-A), or through a USB-C OTG adapter"
 SWITCH_HINT = "F: Home (hold: quick settings)    F + Select: Capture"
 SWITCH_BT_TEXT = {      # Switch over Bluetooth (rg35xxh-switchbt): pairing happens on the Switch
     "pairing": ("Ready to pair", "On the Switch: Controllers > Change Grip/Order"),

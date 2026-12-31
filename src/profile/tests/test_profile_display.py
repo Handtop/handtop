@@ -232,3 +232,17 @@ def test_missing_or_unusable_profile_falls_back_and_logs_once(identity, device, 
     device.write_text("model=rg35xx-sp\n", encoding="utf-8")
     assert display.has_sticks() is False
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(("model", "speakers", "port"), [
+    ("rg35xx-h", 2, "Right USB-C port (OTG2/DC)"), ("rg35xx-sp", 1, "USB-C port"),
+    ("rg40xx-v", 1, "USB-C port"), ("rgcubexx", 2, "USB-C port"),
+])
+def test_speakers_and_the_port_for_a_pc(device, model, speakers, port):
+    device.write_text(f"model={model}\n", encoding="utf-8")
+    assert display.speaker_count() == speakers and display.otg_port() == port
+
+
+def test_without_a_profile_nothing_is_taken_away(monkeypatch, tmp_path):
+    monkeypatch.setenv("HANDTOP_PROFILE_ROOT", str(tmp_path / "nowhere"))
+    assert display.speaker_count() == 2 and display.otg_port() == "USB-C port"

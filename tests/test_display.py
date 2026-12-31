@@ -500,6 +500,7 @@ def test_profile_connector_and_fallback_size(monkeypatch):
     helper = ModuleType("handtop_profile.display")
     helper.internal_output = lambda: "HEADLESS-1"
     helper.internal_size = lambda outputs=None: (720, 720)
+    helper.otg_port = lambda: "USB-C port"
     monkeypatch.setitem(sys.modules, "handtop_profile.display", helper)
 
     app = load_app("rg35xxh-display")

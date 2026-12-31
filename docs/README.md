@@ -26,6 +26,7 @@ How Handtop works on the RG35XX H. One document per app or background service; g
 
 | File | Contents |
 |---|---|
+| [apps/README.md](apps/README.md) | **Rules for every app**: ask the profile what the handheld has, what to hide and what to grey out |
 | [apps/controls.md](apps/controls.md) | Controls: buttons, pointer, scrolling, sticks, vibration, timing, combinations, macros (with recording), profiles; the trial countdown and the boot-partition rescue |
 | [apps/external-controller.md](apps/external-controller.md) | External Controller: the handheld as a Bluetooth (Xbox), USB (Xbox 360) or Nintendo Switch game controller, status screen |
 | [apps/display.md](apps/display.md) | External display (mini HDMI) and the Display app: layouts, resolution, refresh rate |

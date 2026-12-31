@@ -61,3 +61,25 @@ echo "remove: id:0 key:'recording'"
     finally:
         os.killpg(watch.pid, signal.SIGKILL)
         watch.wait()
+
+
+@pytest.mark.parametrize("speakers, told", [("1", 2), ("2", 0), ("", 0)])
+def test_one_speaker_is_told_after_every_wireplumber_start(env, speakers, told):
+    """Until it answers: at log-in WirePlumber may not be there yet."""
+    folder, tools, environ = env
+    tool(tools, "pw-metadata", "exit 0\n")                                    # WirePlumber keeps restarting
+    tool(tools, "pidof", "exit 1\n")
+    tool(tools, "sleep", "exec /usr/bin/sleep 0.1\n")
+    tool(tools, "handtop-profile", f"[ \"$*\" = 'get outputs.speakers' ] && echo {speakers}\n")
+    tool(tools, "wpctl", f'[ -e "$0.up" ] || {{ : > "$0.up"; exit 1; }}\necho "$*" >> {folder}/told\n')
+    watch = subprocess.Popen(["sh", str(SCRIPT), "--watch"], env=environ, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    lines = lambda: (folder / "told").read_text().splitlines() if (folder / "told").exists() else []
+    try:
+        end = time.monotonic() + (5 if told else 1)
+        while time.monotonic() < end and len(lines()) < max(told, 1):
+            time.sleep(0.05)
+        assert set(lines()) == ({"settings handtop.one-speaker true"} if told else set()) and len(lines()) >= told
+    finally:
+        os.killpg(watch.pid, signal.SIGKILL)
+        watch.wait()

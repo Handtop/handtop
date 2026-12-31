@@ -559,6 +559,7 @@ button.destructive-action:hover {{ background-color: #c9443a; border-color: #c94
 treeview.view:selected, .view:selected, iconview:selected, row:selected, placessidebar row:selected,
 textview text selection, entry selection {{ background-color: {FR}; color: {CR}; }}
 check:checked, radio:checked, switch:checked {{ background-image: none; background-color: {GD}; border-color: {GD}; color: {DARK_TEXT}; }}
+switch:disabled {{ opacity: 0.45; }}
 progressbar progress, scale highlight {{ background-image: none; background-color: {GD}; border-color: {GD}; }}
 levelbar block.filled {{ background-image: none; background-color: {GD}; border-color: {GD}; }}
 notebook > header tab:checked {{ box-shadow: inset 0 -3px {GD}; }}

@@ -168,3 +168,36 @@ def test_test_sounds_stay_out_of_the_saved_volumes():
         with open(module.__file__, encoding="utf-8") as f:
             text = f.read()
         assert text.count('"-P"') == text.count('"-P", state.OUR_STREAM') == 1
+
+
+def test_one_speaker(window):
+    """Both tests stay, with a warning; mono is on and fixed, but only for the speaker."""
+    window.speakers = 1
+    show(window)
+    assert window.one_speaker.get_visible() and not window.test_note.get_visible()
+    assert window.test.get_sensitive() and window.around.get_sensitive()
+    assert window.mono.get_active() and not window.mono.get_sensitive()
+    assert window.mono_note.get_text() == "This handheld has one speaker"
+    for other in (replace(SPEAKER, kind="headphones", name="Headphones"), QCY, USB, replace(TV, active=True, node=5)):
+        show(window, [other])
+        assert not window.one_speaker.get_visible() and window.test_note.get_visible(), other
+        assert window.mono.get_sensitive() and not window.mono.get_active()     # your own setting
+        show(window, [other], mono=True)
+        assert window.mono.get_active()
+    show(window, [replace(SPEAKER, muted=True)])
+    assert not window.one_speaker.get_visible() and "above first" in window.test_note.get_text()
+
+
+def test_two_speakers_change_nothing(window):
+    window.speakers = 2
+    show(window)
+    assert not window.one_speaker.get_visible() and window.mono.get_sensitive() and not window.mono.get_active()
+
+
+def test_showing_one_speaker_changes_no_setting(window, monkeypatch):
+    jobs = []
+    monkeypatch.setattr(window, "_job", lambda *a: jobs.append(a))
+    window.speakers = 1
+    show(window)
+    show(window, [QCY])
+    assert jobs == []

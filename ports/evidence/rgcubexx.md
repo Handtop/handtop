@@ -32,6 +32,10 @@ Evidence for the Handtop profile of this model, collected from public sources in
 - A CubeXX owner offered to test (Reddit; earlier plan).
 - Stock U-Boot (RGCUBEXX V1.0.7): reads **no panel pin**: one panel, matching ROCKNIX's single device tree ([stock-firmware.md](stock-firmware.md)).
 
+## Speakers
+
+Two, facing down: Anbernic lists "High fidelity speakers" ([source](https://anbernic.com/products/rg-cubexx)), where the one-speaker models have "speaker", and a review writes "down firing speakers" ([source](https://www.joeysretrohandhelds.com/reviews/anbernic-rg-cubexx-review/)). No page gives the number.
+
 ## Not confirmed
 
 - USB keyboards and hubs: only the OTG (charging) port is enabled, so they need it in host mode; untested in Handtop (see [h700.md](h700.md#usb)).

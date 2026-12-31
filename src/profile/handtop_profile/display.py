@@ -103,6 +103,24 @@ def has_sticks() -> bool:
     return stick_count() > 0
 
 
+def speaker_count() -> int:
+    """Return how many speakers the selected model has: 1 or 2 (also when nothing says)."""
+    profile = _profile()
+    return 2 if profile is None else profile.get("outputs.speakers", 2)
+
+
+def otg_port() -> str:
+    """What to call the port that connects the handheld to a PC as a device, at the start of a
+    sentence: "Right USB-C port (OTG2/DC)", or "USB-C port" on a model with only one."""
+    profile = _profile()
+    ports = profile.get("usb.ports", []) if profile is not None else []
+    port = next((p for p in ports if p.get("role") == "otg"), None)
+    if port is None:
+        return "USB-C port"
+    name = f"{port['name'].capitalize()} USB-C port" if len(ports) > 1 else "USB-C port"
+    return name + (f" ({port['label']})" if port.get("label") else "")
+
+
 def led_path(function) -> str | None:
     """Find a sysfs LED with a function named by the platform profile."""
     profile = _profile()

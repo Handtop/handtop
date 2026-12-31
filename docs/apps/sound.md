@@ -91,7 +91,7 @@ Three tabs, like Controls. It always opens on **Output**, the reason most people
 - **Play sound on:** one line per output, the one in use marked. The whole line is the target. The built-in output is "Handheld speaker" or "Headphones" after what is plugged in; a display has its own name from its EDID, or "Display"; Bluetooth and USB devices have theirs.
 - **Volume** of the output in use.
 - **Test sound**, two buttons. **Left, right:** a voice says "front left", then "front right", which also shows swapped sides or a side that is missing. **Around you:** footsteps on gravel that circle you twice in 12 seconds, clockwise from the front. The button becomes "Stop", and the text beside it says "Turn Mono sound on and off to hear the difference.": in stereo the sound moves, in mono it stays in the middle. It needs headphones to work fully; from the handheld's speakers it mostly moves from side to side.
-- **Mono sound:** for one earbud, hearing in one ear, or a display that plays one side only. Off by default. One switch for all outputs.
+- **Mono sound:** for one earbud, hearing in one ear, or a display that plays one side only. Off by default. One switch for all outputs. On a handheld with [one speaker](#one-speaker) it is on and fixed while that speaker plays.
 
 | Situation | What it shows |
 |---|---|
@@ -138,12 +138,23 @@ The handhelds have no microphone of their own.
 - **A test sound made here** instead of a recording: the free recordings found were long, needed an account or excluded commercial use.
 - **No large extra process.** The handhelds have 1 GB of memory, and a Python program with a window costs about 45 MB. What follows the sound all the time is a shell script.
 
+### One speaker
+
+Some models have one speaker (`outputs.speakers = 1` in the profile). While it plays:
+
+- **Left and right are mixed on it**, always. Whether such a speaker gets both sides or only the left one isn't known; mixed, nothing is missing either way.
+- **Mono sound** is on and greyed out: "This handheld has one speaker". Your own setting stays for everything else.
+- **Both tests stay,** with a warning: "One speaker, so left and right sound the same. Try it with headphones."
+
+Headphones, displays, Bluetooth and USB devices are stereo as on every model.
+
 ## How it works
 
 The window follows PipeWire through one `pw-dump --monitor` while it is open and changes things with `wpctl`, one at a time in a worker thread, so a slow PipeWire never blocks it. If PipeWire restarts, the window follows the new one.
 
 - **Headphones taking over** is a small WirePlumber script, `/usr/local/share/wireplumber/scripts/handtop-take-over.lua`, loaded by `53-handtop-take-over.conf`. WirePlumber goes back to the output you chose last even when headphones are connected after that; the script makes connecting them count as choosing them. Going back afterwards is WirePlumber's own doing. The script is only "wanted": if it fails to load, WirePlumber runs without it (tried with a broken script).
 - **Mono** is the WirePlumber setting `handtop.mono` (`54-handtop-mono.conf`), applied to each output by `handtop-mono.lua`. It gives PipeWire a small mixer to run inside the output (`audioconvert.filter-graph`, left and right at half level each), so nothing reconnects and full-volume sound can't distort. A sound on one side only gets quieter, one on both sides stays as loud. WirePlumber has its own setting for this from 0.5.12; Debian 13 has 0.5.8. When Debian catches up, use that and drop the script.
+- **One speaker** is a second setting, `handtop.one-speaker`, which `handtop-sound-status --watch` turns on at log-in and whenever WirePlumber restarts; it is never saved, so a card moved to another handheld goes by that one. `handtop-mono.lua` then mixes only the handheld's own output, and only while its speaker is in use: the headphones are another route of the same output, so it looks again when the route changes.
 - **Settings are changed and saved in two commands** (`state.set_setting`). With `wpctl settings --save KEY VALUE`, WirePlumber 0.5.8 saves the value from before and goes back to it.
 - **"Around you"** is `/usr/local/share/handtop/sounds/around.ogg`, made by `tools/sound/make_around.py` from generated footsteps and MIT's measurements of a dummy head ([THIRD-PARTY.md](../../THIRD-PARTY.md)). To remake it: `python3 tools/sound/make_around.py steps around.wav`, then `ffmpeg -i around.wav -c:a libvorbis -q:a 4 around.ogg`.
 - **Notifications** start with `handtop-status.lua`: it writes the output in use, its mute, its volume as a step (0 to 3) and the recording apps to the metadata `handtop-sound`. `handtop-sound-status --watch` (labwc autostart) follows that with one `pw-metadata`, 1.4 MB together and idle until something changes, redraws the taskbar button (Waybar `image#sound`, signal 12) and runs `handtop-sound changed` for each change other than volume and mute, which compares with the last one shown (`$XDG_RUNTIME_DIR/handtop-sound-last.json`). A headset that only changes its mode takes its output away for a moment; the script waits up to 5 seconds then, so that isn't announced as a move.
@@ -173,5 +184,6 @@ On a handheld, after a change to any of the tables above:
 7. Pull the charger, and sleep and wake, while the display plays: it goes on there.
 8. Microphone tab with a Bluetooth headset while music plays: quality doesn't change. Then Test.
 9. Log out and in, and restart, with each output in use.
+10. A model with one speaker: "Left, right" says both words, also right after a restart. Headphones in: one word on each side. Mono sound changes with it.
 
 Tested 2026-12-31 on an RG35XX H (DDR4), installed over v0.6.5: the taskbar button, headphones in and out with the speaker muted and at 10 %, AirPods Pro (taking over, call mode and back at the same volume), the question about a new monitor and its answer remembered, mono while playing. Not yet: a USB headset, an app in place of `pw-record` for call mode, and a finished image.

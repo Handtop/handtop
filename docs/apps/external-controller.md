@@ -121,7 +121,7 @@ Data: `rg35xxh-btpad` publishes JSON lines on `/run/rg35xxh-extpad-status.sock` 
 
 **Apps → External Controller → USB cable: Xbox.** The handheld becomes a **wired Xbox 360 controller** for a PC: Windows uses its built-in Xbox driver (no install), XInput-only games work directly, and the PC reads the controls at ~1000 reports/s. Vibration requested by the game is played on the handheld's motor. The handheld charges from the PC at the same time. Select + Start + L1 + R1 ends it, like BT Controller mode; the taskbar shows the wired icon and the status screen says "Connected to PC (USB)".
 
-- **Right USB-C port only (OTG2/DC).** The H700 has a single USB controller that can act as a device (MUSB, `musb-hdrc.5.auto`, PHY0 with ID detection and VBUS from the charger input); the left port (OTG1) is on EHCI/OHCI, which are host-only. Software cannot change this.
+- **The OTG port only: on the RG35XX H the right one (OTG2/DC).** The app names it after the profile. The H700 has a single USB controller that can act as a device (MUSB, `musb-hdrc.5.auto`, PHY0 with ID detection and VBUS from the charger input); the left port (OTG1) is on EHCI/OHCI, which are host-only. Software cannot change this.
 - **Never automatic**: the port keeps its other uses (charging, USB devices on the handheld); the mode starts only from the app.
 - **One connection at a time**: `rg35xxh-btpad.service`, `rg35xxh-usbpad.service` and `rg35xxh-switchpad.service` conflict; the app stops the others first.
 

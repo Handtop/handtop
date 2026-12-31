@@ -209,6 +209,18 @@ def test_hdmi_5v_is_a_sourced_boolean(schema2, capsys):
     rejected(schema2, capsys, "outputs.hdmi_5v", "expected a boolean")
 
 
+def test_every_shipped_model_says_how_many_speakers():
+    counts = {m: load(m, REPO / "ports/profiles").get("outputs.speakers")
+              for m in ("rg35xx-h", "rg35xx-sp", "rg40xx-v", "rgcubexx")}
+    assert counts == {"rg35xx-h": 2, "rg35xx-sp": 1, "rg40xx-v": 1, "rgcubexx": 2}
+
+
+@pytest.mark.parametrize("value", ["3", "0", "true", '"2"'])
+def test_speakers_is_one_or_two(schema2, capsys, value):
+    replace(schema2 / MODEL, "rgb_leds = false", f"rgb_leds = false\nspeakers = {value}")
+    rejected(schema2, capsys, "outputs.speakers", "expected 1 or 2")
+
+
 def test_read_only_retries(root):
     original = load().model
     replace(root / MODEL, 'pull = "up"', 'pull = "none"')
@@ -624,3 +636,11 @@ def test_config_check_reports_unreadable_config(validator_repo, config):
     (repo / config).unlink()
     result = run(repo / CHECK.relative_to(REPO), repo)
     assert result.returncode == 1 and str(config) in result.stderr
+
+
+def test_the_apps_document_names_every_value_a_model_can_have():
+    from handtop_profile import validate as rules
+    text = (REPO / "docs/apps/README.md").read_text(encoding="utf-8")
+    for table in ("input", "outputs", "radios"):
+        for key in rules._MODEL_FIELDS_V2[table]:
+            assert f"{table}.{key}" in text, f"{table}.{key}: who asks for it? (docs/apps/README.md)"

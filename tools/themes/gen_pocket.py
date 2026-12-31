@@ -792,6 +792,7 @@ row:selected label, menuitem:hover label {{ color: {H["a"]}; }}
 check, radio, switch {{ background-image: none; background-color: {H["a"]}; {BD} }}
 check:checked, radio:checked, switch:checked {{ background-color: {H["d"]}; color: {H["a"]}; }}
 switch slider {{ background-image: none; background-color: {H["b"]}; {BD} }}
+switch:disabled {{ opacity: 0.45; }}
 scrollbar {{ background-color: {H["b"]}; border: none; }}
 scrollbar slider {{ background-color: {H["c"]}; border: 2px solid {H["b"]}; min-width: 8px; min-height: 8px; }}
 progressbar trough, scale trough {{ background-image: none; background-color: {H["b"]}; {BD} }}

@@ -35,6 +35,10 @@ Evidence for the Handtop profile of this model, collected from public sources in
 - The device tree declares four stick axes (`amux-count` 4).
 - Stock U-Boot (RG40XXV V1.1.1.0): reads **PE6 without changing its pull**: high = `rg40xx-panel`, low = `rg40xx-v2-panel` ([stock-firmware.md](stock-firmware.md)).
 
+## Speakers
+
+One, on the front: "loud for a single speaker" in a review ([source](https://retrododo.com/anbernic-rg40xx-v-review/)), and another wishes for a second one ([source](https://retrohandhelds.gg/anbernic-rg40xxv-first-impressions/)). Whether it gets the left channel only or both isn't known.
+
 ## Not confirmed
 
 - The PE6 table comes from matching the stock init sequences with ROCKNIX's panel files; a unit with the second panel should confirm the low reading.

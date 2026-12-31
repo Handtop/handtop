@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 from threading import Condition, Thread
 import time
@@ -18,6 +19,13 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import displays, level, state  # noqa: E402
+
+sys.path.append("/usr/local/lib/handtop-profile")
+try:
+    from handtop_profile.display import speaker_count  # noqa: E402
+except ImportError:
+    def speaker_count():
+        return 2
 
 CSS = b"""
 .sound-heading { font-weight: bold; }
@@ -165,8 +173,9 @@ class Meter(Gtk.LevelBar):
 
 
 class App:
-    def __init__(self, preview=None):
+    def __init__(self, preview=None, speakers=None):
         self.preview = preview
+        self.speakers = speakers or speaker_count()
         self.loop = GLib.MainLoop()
         self.closed = False
         self.graph, self.decoder = state.Graph(), state.Decoder()
@@ -279,12 +288,21 @@ class App:
         for button in (self.test, self.around):
             buttons.pack_start(button, False, False, 0)
         test = self._setting("Test sound", "", buttons)
-        self.test_note = test.get_children()[0].get_children()[1]
+        texts = test.get_children()[0]
+        self.test_note = texts.get_children()[1]
+        self.one_speaker = Gtk.Box(spacing=6)                # beside the two buttons, not instead of them
+        self.one_speaker.pack_start(
+            Gtk.Image.new_from_icon_name("dialog-warning-symbolic", Gtk.IconSize.MENU), False, False, 0)
+        self.one_speaker.pack_start(
+            label("One speaker, so left and right sound the same. Try it with headphones.", "sound-note"), True, True, 0)
+        texts.pack_start(self.one_speaker, False, False, 0)
         self.mono = Gtk.Switch()
         self.mono_changed = self.mono.connect("notify::active", self._mono)
+        mono = self._setting("Mono sound", "", self.mono)
+        self.mono_note = mono.get_children()[0].get_children()[1]
         self.volume_card = self._card(
             "Volume", self.volume, Gtk.Separator(), test, Gtk.Separator(),
-            self._setting("Mono sound", "Left and right play the same, for one earbud or one ear.", self.mono))
+            mono)
         return self._scrolled(self._page(self._card("Play sound on", self.outputs, self.output_note, self.notice),
                                          self.volume_card))
 
@@ -383,8 +401,15 @@ class App:
         self.test_note.set_text("Turn the sound on above first." if silent else
                                 "Turn Mono sound on and off to hear the difference." if self.circling else
                                 "Around you: footsteps circle you. Best with headphones.")
+        # The handheld's only speaker always plays both sides mixed; your own setting stays for the rest.
+        single = self.speakers == 1 and self.output is not None and self.output.kind == "speaker"
+        self.one_speaker.set_visible(single and not silent)
+        self.test_note.set_visible(not self.one_speaker.get_visible())
+        self.mono_note.set_text("This handheld has one speaker" if single else
+                                "Left and right play the same, for one earbud or one ear.")
+        self.mono.set_sensitive(not single)
         with self.mono.handler_block(self.mono_changed):
-            self.mono.set_active(mono)
+            self.mono.set_active(mono or single)
         if self.output:
             self.volume.show(self.output.volume, self.output.muted)
         if self.output and self.output.key == self.failed.key:
@@ -705,7 +730,7 @@ def sample(name):
     I = state.Item
     speaker = I("s", "Handheld speaker", "speaker", 1, 0.6, active=True)
     display = I("display", "TFG24F24P", "display")
-    if name == "alone":
+    if name in ("alone", "one-speaker"):
         return [speaker], [], [], True
     if name == "headset":
         qcy = I("b", "QCY C1", "bluetooth", 2, 0.65, active=True)
@@ -730,7 +755,7 @@ def sample(name):
 
 def run():
     parser = argparse.ArgumentParser(prog="handtop-sound", description="Handtop Sound")
-    parser.add_argument("--preview", choices=("display", "alone", "headset", "call", "usb", "many"),
+    parser.add_argument("--preview", choices=("display", "alone", "one-speaker", "headset", "call", "usb", "many"),
                         help="show a made-up state without touching the sound system")
     args = parser.parse_args()
-    App(sample(args.preview) if args.preview else None).loop.run()
+    App(sample(args.preview) if args.preview else None, 1 if args.preview == "one-speaker" else None).loop.run()

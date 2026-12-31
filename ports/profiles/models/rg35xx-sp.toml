@@ -40,6 +40,7 @@ motor = true
 leds = ["power", "status"]
 rgb_leds = false
 hdmi_5v = true
+speakers = 1
 
 [radios]
 wifi = true
@@ -72,6 +73,7 @@ ram = "evidence/h700.md#ram-type"
 "outputs.leds" = "evidence/rg35xx-sp.md#from-the-device-tree"
 "outputs.rgb_leds" = "evidence/rg35xx-sp.md#from-the-device-tree"
 "outputs.hdmi_5v" = "evidence/h700.md#hdmi-5-v"
+"outputs.speakers" = "evidence/rg35xx-sp.md#speakers"
 "radios.wifi" = "evidence/rg35xx-sp.md#from-the-device-tree"
 "radios.bluetooth" = "evidence/rg35xx-sp.md#from-the-device-tree"
 "usb.ports[0].name" = "evidence/h700.md#usb"

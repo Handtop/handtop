@@ -6,8 +6,8 @@
 
 Bluetooth: rg35xxh-btpad.service (Xbox Wireless Controller, BLE), rg35xxh-btclassic.service
 ("better compatibility" switch: Xbox One S controller over classic Bluetooth) or
-rg35xxh-switchbt.service (Switch Pro Controller, classic Bluetooth, experimental). USB cable (right USB-C port only,
-OTG2/DC): rg35xxh-usbpad.service (wired Xbox 360 controller) or rg35xxh-switchpad.service (wired
+rg35xxh-switchbt.service (Switch Pro Controller, classic Bluetooth, experimental). USB cable (the OTG port, on a model with
+two: the right one): rg35xxh-usbpad.service (wired Xbox 360 controller) or rg35xxh-switchpad.service (wired
 Switch controller). One at a time: starting one stops the others (the units also conflict).
 Picking Bluetooth: Switch first lists the Bluetooth devices connected right now, which it
 disconnects (bluetoothd restarts as a Pro Controller, without classic HID), and asks to go on.
@@ -34,7 +34,7 @@ import handtop_bluetooth  # noqa: E402
 
 sys.path.insert(0, "/usr/local/lib/handtop-profile")
 try:
-    from handtop_profile.display import internal_output, internal_size
+    from handtop_profile.display import internal_output, internal_size, otg_port
 except ImportError:
     print("rg35xxh-external-controller: display profile helper unavailable, using panel defaults", file=sys.stderr)
 
@@ -43,6 +43,9 @@ except ImportError:
 
     def internal_size(outputs=None):
         return 640, 480
+
+    def otg_port():
+        return "USB-C port"
 
 
 SERVICES = {"bt": "rg35xxh-btpad.service", "usb": "rg35xxh-usbpad.service",
@@ -377,7 +380,7 @@ def choose():
     bt = split_card("inputmode-bt", "Bluetooth", pick, (
         ("bt", "usbtarget-pc", "Xbox", "PC or phone. Xbox controller."),
         ("switch-bt", "usbtarget-console", "Switch", "Experimental. F = Home.")), extra=crow)
-    split_card("inputmode-wired", "USB cable", "Right USB-C port\n(OTG2/DC).",
+    split_card("inputmode-wired", "USB cable", otg_port().replace(" (", "\n(") + ".",
                (("usb", "usbtarget-pc", "Xbox", "PC: Xbox 360 controller."),
                 ("switch", "usbtarget-console", "Switch", "Dock or OTG. F = Home.")))
     bt.grab_focus()

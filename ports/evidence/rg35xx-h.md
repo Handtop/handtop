@@ -30,6 +30,7 @@ Evidence for the Handtop profile of this model, collected from public sources in
 - Panel variant (regular / rev6) is detected at boot from pin PE6, a method read out of the stock U-Boot ([docs/services/panel.md](../../docs/services/panel.md)).
 - Ships with DDR4 or DDR3 RAM; users who get no LED at all try the DDR3 image ([docs/flashing.md](../../docs/flashing.md)).
 - Stock U-Boot (RG35XXH V1.2.4): reads **PE6 with the pull-up on**; high = `rg35xx-plus-panel`, low = `rg35xx-plus-rev6-panel` (init sequences matched) ([stock-firmware.md](stock-firmware.md)).
+- The case marks the USB-C ports: left OTG1, right OTG2/DC.
 
 ## HDMI 5 V
 
@@ -40,6 +41,10 @@ Measured on an RG35XX H (DDR4), 2026-12-28 to 2026-12-31. How Handtop uses it: [
 - **The display answers fast:** the TV's plug signal came 25 to 33 ms after the 5 V, 12 of 12 times, with two cables. In standby it came at once.
 - **Leaving it on costs battery:** with nothing plugged in, the battery voltage was 5.9 mV (± 0.3) lower, ten times for 55 s each, compared with the time before and after. Raising the brightness from 50 to 100 % made 11.0 mV (± 0.2). That is roughly 20 to 40 minutes of a 6-hour charge; the current can't be read on battery, so this is an estimate.
 - **Nothing on the other HDMI wires tells that a TV is there without the 5 V:** switched on, the TV has no termination on its video lines until it gets the 5 V, and the identification wires (DDC) are dead, because their pull-ups hang on the same 5 V.
+
+## Speakers
+
+Two, stereo: on a DDR4 unit, Sound's "Left, right" test plays one voice on each side.
 
 ## Not confirmed
 

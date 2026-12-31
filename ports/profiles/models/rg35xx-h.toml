@@ -38,6 +38,7 @@ motor = true
 leds = ["power", "status"]
 rgb_leds = false
 hdmi_5v = true
+speakers = 2
 
 [radios]
 wifi = true
@@ -47,7 +48,7 @@ bluetooth = true
 # The right port can switch to host in the kernel, but the connector supplies no 5 V.
 ports = [
   { name = "left", role = "host", host_mode = "on" },
-  { name = "right", role = "otg", host_mode = "off" },
+  { name = "right", role = "otg", host_mode = "off", label = "OTG2/DC" },
 ]
 
 [sources]
@@ -73,6 +74,7 @@ ram = "evidence/rg35xx-h.md#notes"
 "outputs.leds" = "evidence/rg35xx-h.md#from-the-device-tree"
 "outputs.rgb_leds" = "evidence/rg35xx-h.md#from-the-device-tree"
 "outputs.hdmi_5v" = "evidence/rg35xx-h.md#hdmi-5-v"
+"outputs.speakers" = "evidence/rg35xx-h.md#speakers"
 "radios.wifi" = "evidence/rg35xx-h.md#from-the-device-tree"
 "radios.bluetooth" = "evidence/rg35xx-h.md#from-the-device-tree"
 "usb.ports[0].name" = "evidence/h700.md#usb"
@@ -81,3 +83,4 @@ ram = "evidence/rg35xx-h.md#notes"
 "usb.ports[1].name" = "evidence/h700.md#usb"
 "usb.ports[1].role" = "evidence/h700.md#usb"
 "usb.ports[1].host_mode" = "evidence/h700.md#usb"
+"usb.ports[1].label" = "evidence/rg35xx-h.md#notes"

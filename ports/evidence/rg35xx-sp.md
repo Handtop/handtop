@@ -32,6 +32,10 @@ Evidence for the Handtop profile of this model, collected from public sources in
 - USB host mode works on the only (OTG, charging) port and it powers the connector: a keyboard and mouse through a USB-C dongle, with no charger on it; no charging while hosting ([tester report, 2026-12-09](../testing/reports/2026-12-09-usb-otg-host-rg35xx-sp.md#result)).
 - Stock U-Boot (RG35XXSP V1.1.5): reads **PE6 without changing its pull**: high = `rg35xx-plus-panel`, low = `rg35xx-sp-v2-panel` ([stock-firmware.md](stock-firmware.md)).
 
+## Speakers
+
+One, on the front of the lower half: "One mono speaker" in a review ([source](https://retrohandheldhq.com/posts/anbernic-rg35xxsp-review/)), and iFixit's guide takes out a single one ([source](https://www.ifixit.com/Guide/Anbernic+RG35XXSP+Speaker+Replacement/184448)). retrocatalog.com tags every model here "Stereo Speaker", so that says nothing. Whether the speaker gets the left channel only or both isn't known.
+
 ## Not confirmed
 
 - The PE6 table comes from matching the stock init sequences with ROCKNIX's panel files; a unit with the second panel should confirm the low reading.

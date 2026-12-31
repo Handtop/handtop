@@ -8,6 +8,7 @@ button.destructive-action:hover { background-color: #c9443a; border-color: #c944
 treeview.view:selected, .view:selected, iconview:selected, row:selected, placessidebar row:selected,
 textview text selection, entry selection { background-color: #1f4a40; color: #f3ead8; }
 check:checked, radio:checked, switch:checked { background-image: none; background-color: #f2b54a; border-color: #f2b54a; color: #1c1406; }
+switch:disabled { opacity: 0.45; }
 progressbar progress, scale highlight { background-image: none; background-color: #f2b54a; border-color: #f2b54a; }
 levelbar block.filled { background-image: none; background-color: #f2b54a; border-color: #f2b54a; }
 notebook > header tab:checked { box-shadow: inset 0 -3px #f2b54a; }
