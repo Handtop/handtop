@@ -716,7 +716,7 @@ THEME = {
         "status.part": H["c"], "status.part_edge": H["d"], "status.lit": H["d"], "status.lit_edge": H["d"],
         "status.bezel": H["d"], "status.bezel_edge": H["d"], "status.screen": H["c"],
         "status.led": H["d"], "status.cap": H["b"],
-        "status.face_x": H["c"], "status.face_y": H["c"], "status.face_a": H["c"], "status.face_b": H["c"],
+        "status.face_x": H["d"], "status.face_y": H["d"], "status.face_a": H["d"], "status.face_b": H["d"],
         "status.label": H["a"], "status.label_lit": H["a"], "status.text": H["d"], "status.dim": H["c"],
         "status.ok": H["d"], "status.warn": H["c"],
         "status.screen_text": H["a"], "status.screen_dim": H["b"], "status.screen_ok": H["a"],

@@ -1024,6 +1024,95 @@ def test_scroll_modifier_and_lid_action_are_validated():
     assert Core(s).s["lid_action"] == "sleep"
 
 
+# ------------------------------------------------------------ button test (Controls app)
+def _testing(c=None, t=0.0):
+    c = c or Core()
+    ok, out = c.test_start(t)
+    assert ok
+    return c, out
+
+
+def test_button_test_sends_nothing_and_remembers_what_worked():
+    c, out = _testing(Core(None, {"l2": "key:KEY_A", "l1+a": "copy", "up": "key:KEY_UP"}))
+    assert out == []
+    for i, name in enumerate(("a", "b", "x", "l1", "l2", "up", "vol_up", "f", "power", "select")):
+        assert c.button(name, True, i) == []
+        assert c.tick(i + 0.05) == []
+        assert c.test_state(i)["held"] == [name]
+        assert c.button(name, False, i + 0.1) == []
+        assert c.tick(i + 0.15) == []
+    c.axis("lx", 1.0, 11)
+    out, _ = run_ticks(c, 11, 0.5)
+    assert out == []                                    # the pointer stays where it is
+    state = c.test_state(11.5)
+    assert state["seen"] == sorted(("a", "b", "x", "l1", "l2", "up", "vol_up", "f", "power", "select"))
+    assert state["held"] == [] and state["last"] == "select" and state["ended"] is None
+
+
+def test_button_test_ends_with_start_or_select_held():
+    for name in ("start", "select"):
+        c, _ = _testing()
+        c.button(name, True, 1.0)
+        assert c.tick(1.9) == [] and c.testing
+        assert c.tick(2.01) == [] and not c.testing and c.test_ended == "hold"
+        assert c.button(name, False, 2.2) == []         # its release does nothing
+        assert c.button("a", True, 2.5) == [("mouse", "left", True)]
+
+
+def test_button_test_ends_after_30_s_without_a_press():
+    c, _ = _testing()
+    c.button("a", True, 20)
+    c.button("a", False, 20.1)
+    c.axis("lx", 0.5, 45)                               # a drifting stick doesn't keep it going
+    c.tick(49.9)
+    assert c.testing and c.test_state(49.9)["left"] == 1
+    c.tick(50.1)
+    assert not c.testing and c.test_ended == "idle"
+    c.axis("lx", 1.0, 50.2)
+    out, _ = run_ticks(c, 50.2, 0.3)
+    assert "rel" in kinds(out)                          # the pointer moves again
+
+
+def test_button_test_keeps_power_hold_to_shut_down():
+    c, _ = _testing()
+    c.button("power", True, 1.0)
+    out, _ = run_ticks(c, 1.0, 4.0)
+    assert out == [("shutdown",)]
+
+
+def test_button_test_lets_go_of_what_was_held():
+    c = Core(None, {"l2": "key:KEY_LEFTCTRL", "select+a": "combo:KEY_LEFTALT+KEY_TAB"})
+    c.button("l2", True, 0)
+    c.button("select", True, 0.1)
+    c.button("a", True, 0.2)
+    ok, out = c.test_start(0.3)
+    assert ok and sorted(out) == [("key", "KEY_LEFTALT", False), ("key", "KEY_LEFTCTRL", False),
+                                  ("key", "KEY_TAB", False)]
+    assert c.test_state(0.3)["held"] == []              # not part of the test
+    run_ticks(c, 0.3, 2.0)
+    assert c.testing                                    # nor is Select, held since before it
+    for name in ("l2", "select", "a"):
+        assert c.button(name, False, 2.5) == []
+    c.button("select", True, 3.0)
+    c.tick(4.1)
+    assert not c.testing
+
+
+def test_button_test_gives_way_to_screen_off_gamepad_mode_and_settings():
+    c, _ = _testing()
+    c.button("b", True, 1)
+    assert c.reconfigure({}, {"b": "key:KEY_X"}) == [] and c.testing
+    c.set_screen_off(True)
+    assert not c.testing and c.test_ended == "screen"
+    assert c.button("b", False, 1.2) == []
+    assert c.button("a", True, 1.5) == [("screen_wake",)]
+    c = Core()
+    c.test_start(0)
+    out = c.request_gamepad(combo_exit=True)
+    assert ("mode", "gamepad") in out and not c.testing and c.test_ended == "mode"
+    assert c.test_start(1) == (False, [])               # desktop mode only
+
+
 if __name__ == "__main__":
     failed = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

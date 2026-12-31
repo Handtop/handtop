@@ -3,7 +3,8 @@ D-pad) and A; Escape (L1) goes back from a sub-page.
 
   Buttons          the handheld drawn with the status screen's pixel art (art.py) at 2x;
                    editable buttons breathe and the one under the pointer is drawn as pressed;
-                   click it to pick what it does (a list; a key; a key combination; an app)
+                   click it to pick what it does (a list; a key; a key combination; an app);
+                   Test lights what is pressed on the same drawing (buttontest.py)
   Pointer & more   pointer speed, acceleration, scroll speed, natural scrolling, gamepad layout,
                    vibration (buzzes as you set it), Re-center sticks and the lid choice where present
 
@@ -23,6 +24,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import actions as A  # noqa: E402
 from . import art  # noqa: E402
+from . import buttontest  # noqa: E402
 from . import device  # noqa: E402
 from . import scrolltest  # noqa: E402
 from .advanced import AdvancedMixin  # noqa: E402
@@ -30,6 +32,7 @@ from .buttons import ButtonDrawing, ButtonHighlight, Handheld  # noqa: E402
 from . import store  # noqa: E402
 
 K = art.SCALE
+BUTTONS_HINT = "D-pad, Volume, F, Power: Advanced"
 ACCEL = [(1.0, "Off"), (2.0, "Normal"), (3.0, "Precise")]
 CSS = b"""
 .rg-banner { border: 1px solid alpha(@theme_fg_color, 0.6); border-radius: 4px; padding: 6px 8px; }
@@ -65,13 +68,15 @@ class App(AdvancedMixin):
         self.sel = "a"
         self.app_names = dict(A.apps())
         self.busy = False                  # a trial dialog is open
+        self.testing = None                # the button test's request (buttontest.py)
+        self.test_timers = ()
         self.timers = {}
         self.action_from = self.scroll_from = "main"   # where Back goes from those pages
         self.pending, self.last_run = {}, {}       # _throttle
         self._filling_settings = False
         self.win = Gtk.Window(title="Controls")
         self.win.set_default_size(*device.initial_size())
-        self.win.connect("destroy", lambda *a: self.loop.quit())
+        self.win.connect("destroy", lambda *a: (self.test_stop(), self.loop.quit()))
         self.win.connect("key-press-event", self._key)
         self.lock_widgets = {}             # greyed by the boot file: widget -> (section, key)
         self.flash_ids = []
@@ -381,6 +386,7 @@ class App(AdvancedMixin):
         self.highlight = ButtonHighlight(self.area, self.win, self.hh, self._queue_highlight,
                                          self.button_drawing.invalidate)
         self.area.connect("style-updated", self._buttons_style_updated)
+        self.area.connect("unmap", lambda *_: self.test_stop())
         box.pack_start(self.area, False, False, 0)
         row = Gtk.Box(spacing=8)
         row.get_style_context().add_class("rg-mapping")
@@ -388,10 +394,14 @@ class App(AdvancedMixin):
         self.map_label.set_line_wrap(False)
         self.map_label.set_ellipsize(Pango.EllipsizeMode.END)
         row.pack_start(self.map_label, True, True, 0)
-        row.pack_start(_label("D-pad, Volume, F, Power: Advanced", dim=True), False, False, 0)
+        self.map_hint = _label(BUTTONS_HINT, dim=True)
+        row.pack_start(self.map_hint, False, False, 0)
         self.change_btn = Gtk.Button(label="Change…")
         self.change_btn.connect("clicked", lambda *_: self.open_action(self.sel))
         row.pack_start(self.change_btn, False, False, 0)
+        self.test_btn = Gtk.Button(label="Test")
+        self.test_btn.connect("clicked", lambda *_: self.test_stop() if self.testing else self.test_start())
+        row.pack_start(self.test_btn, False, False, 0)
         box.pack_start(row, False, False, 0)
         return box
 
@@ -417,7 +427,78 @@ class App(AdvancedMixin):
         return next((n for n, (x0, y0, x1, y1) in self.button_drawing.areas.items()
                      if x0 <= x <= x1 and y0 <= y <= y1), None)
 
+    # ---- the button test -----------------------------------------------------------------------
+    # The daemon stops sending what the buttons do and reports them instead; the way out is on the
+    # handheld (Start or Select held, or no press for 30 s), or Stop with a connected mouse.
+    def test_start(self):
+        if self.testing or self.busy:
+            return
+        try:
+            self.testing = buttontest.Request()
+        except OSError as e:
+            self._error("Could not start the test", str(e))
+            return
+        self.highlight.paused = True
+        self._set_hover(None)
+        self.hh.set_test({})
+        self.change_btn.hide()
+        self.test_btn.set_label("Stop")
+        self._test_show({})
+        self.highlight.sync()
+        self.test_timers = (GLib.timeout_add(buttontest.KEEP_MS, self._test_keep),
+                            GLib.timeout_add(buttontest.READ_MS, self._test_read))
+
+    def test_stop(self, message=None):
+        """Back to the editable drawing; message stays on the line until the pointer moves on it."""
+        if not self.testing:
+            return
+        for t in self.test_timers:
+            GLib.source_remove(t)
+        self.test_timers = ()
+        self.testing.close()
+        self.testing = None
+        self.hh.set_test(None)
+        self.highlight.paused = False
+        self.change_btn.show()
+        self.test_btn.set_label("Test")
+        self.highlight.sync()
+        self._show_mapping()
+        if message:
+            self.map_label.set_text(message)
+            self.map_hint.set_text("")
+
+    def _test_keep(self):
+        try:
+            self.testing.keep()
+        except OSError:
+            pass                            # the daemon gives the controls back by itself
+        return True
+
+    def _test_read(self):
+        data = self.testing.read()
+        if data is None:
+            if self.testing.silent():
+                self.test_stop("The controls aren't answering. Try again.")
+            return True
+        if data.get("ended"):
+            self.test_stop("Stopped: no press for 30 s" if data["ended"] == "idle" else None)
+            return True
+        self._test_show(data)
+        if self.hh.set_test(data):
+            self.area.queue_draw()
+        return True
+
+    def _test_show(self, data):
+        names, hint = buttontest.line(data)
+        text = f"<b>{GLib.markup_escape_text(names)}</b>"
+        if self.map_label.get_label() != text:
+            self.map_label.set_markup(text)
+        if self.map_hint.get_text() != hint:
+            self.map_hint.set_text(hint)
+
     def _hover(self, _w, ev):
+        if self.testing:
+            return False
         name = None if ev.type == Gdk.EventType.LEAVE_NOTIFY else self._at_pointer(ev)
         self._set_hover(name)
         self._show_mapping(name)
@@ -431,6 +512,8 @@ class App(AdvancedMixin):
             self.area.queue_draw()
 
     def _click(self, _w, ev):
+        if self.testing:
+            return False
         name = self._at_pointer(ev)
         if name is None:
             return False
@@ -441,12 +524,15 @@ class App(AdvancedMixin):
 
     def _show_mapping(self, button=None):
         """The line under the picture: the button under the pointer, else the last one picked."""
+        if self.testing:
+            return
         b = button or self.sel
         name = A.button_name(b)
         act = A.describe(self.values.bindings.get(b, "none"), self.app_names)
         lock = "   (set by the boot partition file)" if self.is_locked("desktop", b) else ""
         self.map_label.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>   {GLib.markup_escape_text(act)}"
                                   f"<small>{lock}</small>")
+        self.map_hint.set_text(BUTTONS_HINT)
         self.lock_mark(self.change_btn, "desktop", self.sel)
 
     # ---- action list -----------------------------------------------------------------------------

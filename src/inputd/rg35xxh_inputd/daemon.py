@@ -111,6 +111,7 @@ HAPTIC_LAG_MS = 70
 HAPTIC_RESCALE_MIN_S = 0.3
 STICK_WANT, STICK_FEED = "rg35xxh-controls-sticks.want", "rg35xxh-controls-sticks"
 STICK_WANT_MAX_AGE = 2.0       # s: the app refreshes the want flag every second
+TEST_WANT, TEST_FEED = "rg35xxh-controls-test.want", "rg35xxh-controls-test"   # the button test
 STICK_FEED_TICKS = 3           # write every 3rd 10 ms tick: ~30 times a second     # haptic_strength changes: re-upload the pulses at most this often
 
 
@@ -259,6 +260,8 @@ class Daemon:
         self.ui_backoff = 2         # s, doubled per failed start (no display after a log-out)
         self.osk_visible = False
         self.stick_feed = False     # Controls app's stick view open (_stick_feed_check)
+        self.test_id = None         # Controls app's button test: the request being answered
+        self.test_written = None
         self.macro = None           # the macro being played (_macro_*)
         self.rec_state = None       # macro recording: None | "armed" | "recording" | "paused"
         self.rec = None
@@ -927,12 +930,15 @@ class Daemon:
             self._haptic_preview()
             if self.absinfo or self.stick_feed:
                 self._stick_feed_check()
+            self._test_check(now)
             self._rec_check()
             self.core.set_osk_visible(self.osk_visible)
             self._focus_check(now)
         if self.absinfo and self.stick_feed and self.ticks % STICK_FEED_TICKS == 0:
             self._stick_feed_write()
         self._run(self.core.tick(now))
+        if self.test_id is not None and self.ticks % STICK_FEED_TICKS == 0:
+            self._test_write(now)
         return True
 
     def _config_reload(self):
@@ -1682,6 +1688,56 @@ class Daemon:
         except OSError as e:
             log.warning("stick view: %s", e)
             self.stick_feed = False
+
+    def _test_check(self, now):
+        """The Controls app's button test. The app asks with $XDG_RUNTIME_DIR/rg35xxh-controls-test.want
+        (one line: an id, new for each test) and touches it every second; the test runs while the
+        file is fresh and answers in rg35xxh-controls-test. One id starts one test: after the test
+        ended by itself (Start or Select held, nothing pressed) the same request can't restart it."""
+        path = runtime_flag(TEST_WANT)
+        want = None
+        try:
+            if time.time() - os.stat(path).st_mtime < STICK_WANT_MAX_AGE:
+                with open(path, "rb") as f:
+                    want = f.read(64).decode("ascii", "replace").strip() or None
+        except OSError:
+            pass
+        if want == self.test_id:
+            return
+        if self.core.testing:
+            self.core.test_stop("app")
+            log.info("button test off (the app closed it)")
+        self.test_id, self.test_written = want, None
+        if want is None:
+            try:
+                os.unlink(runtime_flag(TEST_FEED))
+            except OSError:
+                pass
+            return
+        ok, actions = self.core.test_start(now)
+        if ok:
+            log.info("button test on")
+        else:
+            self.core.test_ended = "mode"
+        self._run(actions)
+
+    def _test_write(self, now):
+        """One JSON line, only when something changed: test_state(), the sticks and the request's id."""
+        c = self.core
+        data = {"id": self.test_id, **c.test_state(now), **{k: round(c.axes.get(k, 0.0), 2) for k in PAD_AXES}}
+        if data == self.test_written:
+            return
+        if data["ended"] and not (self.test_written or {}).get("ended"):
+            log.info("button test ended: %s", data["ended"])
+        path = runtime_flag(TEST_FEED)
+        try:
+            with open(path + ".tmp", "w") as f:
+                f.write(json.dumps(data) + "\n")
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            log.warning("button test: %s", e)
+            c.test_stop("app")          # the app can't show anything: give the controls back
+        self.test_written = data
 
     def _haptic_preview(self):
         """The Controls app's vibration slider: $XDG_RUNTIME_DIR/rg35xxh-haptic-preview asks for the

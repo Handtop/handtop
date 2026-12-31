@@ -222,6 +222,7 @@ def src(cr, c):
 BIT = {"xa": 0, "xb": 1, "xx": 2, "xy": 3, "l1": 4, "r1": 5, "select": 6, "start": 7, "l3": 8, "r3": 9,
        "f": 10}  # BTN_MODE (Home) in the services' generic status report
 FACE = {"X": "xy", "A": "xb", "B": "xa", "Y": "xx"}      # physical label -> Xbox button
+ARMS = {"u": "up", "d": "down", "l": "left", "r": "right"}
 HAT_DIRS = {0: "u", 1: "ur", 2: "r", 3: "dr", 4: "d", 5: "dl", 6: "l", 7: "ul"}
 MARKS = {
     "M": ("10001", "11011", "10101", "10001", "10001"),
@@ -655,8 +656,9 @@ class Painter:
         arms = {"u": (cx - h + 1, cy - A + 1, T - 2, A - h - 1), "d": (cx - h + 1, cy + h + 1, T - 2, A - h - 1),
                 "l": (cx - A + 1, cy - h + 1, A - h - 1, T - 2), "r": (cx + h + 1, cy - h + 1, A - h - 1, T - 2)}
         for d, (x, y, w, hh) in arms.items():
-            if d in hat_dir:
-                self.rect(cr, x, y, w, hh, P["LIT"])
+            fill = P["LIT"] if d in hat_dir else self.idle_button_fill(ARMS[d], P["PART"])
+            if fill != P["PART"]:
+                self.rect(cr, x, y, w, hh, fill)
         # face buttons (upper right): X top, A right, B bottom, Y left, as printed on the handheld
         radius = layout.face[3]
         self.face = {}

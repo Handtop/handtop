@@ -11,10 +11,14 @@ FRAME_MS = 80
 PERIOD = 3.6
 MIN_HIGHLIGHT, MAX_HIGHLIGHT = 0.18, 0.42
 STILL_HIGHLIGHT = (MIN_HIGHLIGHT + MAX_HIGHLIGHT) / 2
+WORKED_HIGHLIGHT = 0.5      # button test: pressed before, not now
 ANIMATIONS = "gtk-enable-animations"
 
 # Physical button names -> the names used by the shared painter for pressed buttons.
 PRESSED_NAMES = {label.lower(): name for label, name in art.FACE.items()}
+HATS = {frozenset(art.ARMS[c] for c in dirs): hat
+        for hat, dirs in art.HAT_DIRS.items()}
+HAT_CENTRE = 8
 
 
 def breathing_amount(seconds):
@@ -33,6 +37,25 @@ class Handheld(art.Painter):
         self.editable = set()
         self.hover = None
         self.highlight = STILL_HIGHLIGHT
+        self.test = None            # button test: the input daemon's test_state() (buttontest.py)
+
+    def set_test(self, data):
+        """Draw a button test instead of the editable buttons (None: back to those). True if the
+        picture changes. A button that has worked keeps the highlight, steady."""
+        before = self.picture()
+        self.test = data
+        self.hover = None
+        return self.picture() != before
+
+    def picture(self):
+        """What a test's drawing depends on; sticks in steps of the pixels their caps move."""
+        if self.test is None:
+            return None
+        return (tuple(self.test.get("held") or ()), tuple(self.test.get("seen") or ()),
+                tuple(round(v * 6) for v in self._test_sticks()))
+
+    def _test_sticks(self):
+        return [max(-1.0, min(1.0, float(self.test.get(k) or 0))) for k in ("lx", "ly", "rx", "ry")]
 
     def set_editable(self, enabled, locked):
         targets = self.hit_areas() if enabled else {}
@@ -47,19 +70,29 @@ class Handheld(art.Painter):
         return True
 
     def report(self):
+        if self.test is not None:
+            held = set(self.test.get("held") or ())
+            x = ("right" in held) - ("left" in held)        # opposite directions cancel out
+            y = ("down" in held) - ("up" in held)
+            dirs = frozenset(({1: "right", -1: "left"}.get(x), {1: "down", -1: "up"}.get(y))) - {None}
+            return (0, HATS.get(dirs, HAT_CENTRE), [round(128 + 127 * v) for v in self._test_sticks()],
+                    [255 if t in held else 0 for t in ("l2", "r2")])
         trig = [255 if self.hover == name else 0 for name in ("l2", "r2")]
         return 0, 8, [128, 128, 128, 128], trig
 
     def pressed(self, name):
+        if self.test is not None:
+            return name in {PRESSED_NAMES.get(b, b) for b in self.test.get("held") or ()}
         return PRESSED_NAMES.get(self.hover, self.hover) == name
 
     def idle_button_fill(self, name, color):
-        if name not in self.editable:
+        if name not in (self.editable if self.test is None else self.test.get("seen") or ()):
             return color
         lit = self.pal["LIT"]
         # Blend the premultiplied colours so the light theme's translucent art stays translucent.
-        base_weight = (1 - self.highlight) * (color[3] if len(color) == 4 else 1)
-        lit_weight = self.highlight * (lit[3] if len(lit) == 4 else 1)
+        highlight = self.highlight if self.test is None else WORKED_HIGHLIGHT
+        base_weight = (1 - highlight) * (color[3] if len(color) == 4 else 1)
+        lit_weight = highlight * (lit[3] if len(lit) == 4 else 1)
         alpha = base_weight + lit_weight
         if not alpha:
             return color
@@ -90,7 +123,8 @@ class ButtonDrawing:
             queue_draw_area(*rect)
 
     def paint(self, cr, width, height, scale, foreground, amount, animating):
-        state = (width, height, scale, foreground, self.hh.pal, self.hh.editable, self.hh.hover)
+        state = (width, height, scale, foreground, self.hh.pal, self.hh.editable, self.hh.hover,
+                 self.hh.picture())
         queued = self.animation_queued
         self.animation_queued = False
         if (queued and animating and self.endpoints is not None and state == self.state
@@ -176,7 +210,7 @@ class ButtonDrawing:
 
         size = self.hh.face_label_size()
         for label, (x, y) in self.hh.face_centres():
-            lit = self.hh.hover == label.lower()
+            lit = self.hh.pressed(art.FACE[label])
             text(label, x, y, size, P["LABEL_LIT"] if lit else (P["LABEL"] or art.LABEL_COL[label]))
         for label, x, y in self.hh.button_tags():
             text(label, x, y, 9, foreground, bold=False)
@@ -198,6 +232,7 @@ class ButtonHighlight:
         self.timeout = None
         self.monitor = None
         self.screen_off = False
+        self.paused = False                 # a button test: its marks don't breathe
         # Inherited by the app in both the Virtual and focused headless sessions.
         self.fixed = bool(os.environ.get("HANDTOP_TEST_OUT"))
         if not self.fixed:
@@ -218,7 +253,7 @@ class ButtonHighlight:
         self.window.connect("destroy", self._destroy)
 
     def _active(self):
-        return (not self.fixed and not self.screen_off and bool(self.handheld.editable)
+        return (not self.fixed and not self.paused and not self.screen_off and bool(self.handheld.editable)
                 and self.area.get_mapped() and self.window.get_mapped()
                 and not (self.window.get_window().get_state() & self.hidden_states)
                 and self.settings.get_property(ANIMATIONS))

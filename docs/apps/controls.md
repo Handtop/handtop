@@ -23,9 +23,18 @@ On models with one stick (the RG40XX V), the drawing shows that stick; it moves 
 
 On models with a lid, **Pointer & more** has a **Closing the lid** choice. **Sleep** is the default. **Screen off** leaves music, SSH and downloads running. Opening the lid wakes the handheld or turns the screen back on. The lid action is suspended while an External Controller mode is active. Controls saves the choice as `lid_action = sleep` or `lid_action = screen_off` under `[settings]`, using the same profiles and boot-file overrides as other settings.
 
+## Button test
+
+**Buttons → Test** shows on the same drawing which buttons work, for a worn or repaired handheld. A button is lit while it is pressed and stays marked once it has worked, so a dead one stands out. The sticks move, and the line below names what is pressed, including Volume, Power and F where the drawing has no button for them.
+
+- **Presses do nothing else** while it runs: no clicks, keys, combinations or pointer. Holding Power still shuts down.
+- **Stop:** hold Start or Select for a second, or press nothing for 30 s (the last 10 are counted down), for a handheld where those two are broken. Moving a stick doesn't count as a press, so a drifting stick can't keep it going. A connected mouse can click **Stop**. If the app goes away, the buttons are back after 2 s.
+- It ends when the screen goes off and when an External Controller mode starts, and needs desktop mode.
+- A lit button always means "pressed" here; the breathing highlight, "can be changed", is off meanwhile. How it works: [input daemon](../services/input-daemon.md#button-test).
+
 ## Advanced
 
-Sections on the left:
+The header names the profile these settings belong to. Sections on the left:
 
 | Section | What |
 |---|---|
@@ -91,10 +100,6 @@ A profile can be linked to apps (Advanced → Profiles → **Apps…** → **Add
 - An overlay that takes the keyboard (app drawer, power menu, on-screen keyboard, the External Controller status screen) doesn't count as a switch: the app behind it stays the app in front.
 - The boot file's rescue switch and locked lines win over a linked profile as over any profile. During a trial ("Keep these controls?") the trial is used, whatever is in front.
 
-## Planned
-
-- **A live button test.** A view that lights each button, stick and trigger as it is pressed, like Steam's controller test. Testers expect this from a drawn controller (#66). It could reuse the live stick feed (`rg35xxh-controls-sticks`) for buttons. Keep it separate from editing, so a lit button there always means "pressed" and on the Buttons page "can be changed".
-
 ## Files
 
 | Path | What |
@@ -106,6 +111,7 @@ A profile can be linked to apps (Advanced → Profiles → **Apps…** → **Add
 | `~/.config/rg35xxh/controls/macros/<name>.macro` | macros |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-trial.conf` | a change on trial (deleted by the daemon when its time is up) |
 | `$XDG_RUNTIME_DIR/rg35xxh-controls-sticks(.want)` | the live stick feed (Sticks section) |
+| `$XDG_RUNTIME_DIR/rg35xxh-controls-test(.want)` | the button test |
 | `$XDG_RUNTIME_DIR/rg35xxh-haptic-preview` | vibration preview request |
 | `$XDG_RUNTIME_DIR/rg35xxh-macro-rec.json`, `.status` | macro recording |
 
@@ -117,4 +123,4 @@ Follows the current theme like every Handtop app (GTK widgets; the handheld draw
 
 ## Tests
 
-`src/controls/tests` (profiles, trials, export / import, action names, app links) and the input daemon's `src/inputd/tests` (layers, live reload, trial expiry, the new bindings, combinations, macros, recording, auto-switch, the focus watcher's protocol handling), both run by CI and the image build.
+`src/controls/tests` (profiles, trials, export / import, action names, app links, the drawing, the button test) and the input daemon's `src/inputd/tests` (layers, live reload, trial expiry, the new bindings, combinations, macros, recording, auto-switch, the focus watcher's protocol handling), both run by CI and the image build.

@@ -65,6 +65,7 @@ def profile_for(model):
 def test_h_matches_base_pixels(theme_id, busy, tmp_path, monkeypatch):
     # The two columns (idle/busy) and rows above were rendered from art.py at 6909c01,
     # using that revision's built-in palettes and the IDLE/BUSY reports in this module.
+    # Changed since: Pocket's pressed face buttons, which had the colour of idle ones.
     fixture = Path(__file__).with_name("fixtures") / "rg35xx-h-6909c01.png"
     reference = cairo.ImageSurface.create_from_png(str(fixture))
     expected = cairo.ImageSurface(cairo.FORMAT_ARGB32, art.PW, art.PH)

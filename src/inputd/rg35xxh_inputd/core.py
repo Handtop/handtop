@@ -104,6 +104,11 @@ EXIT_COMBO = ("select", "start", "l1", "r1")
 HOME_KEY, CAPTURE_KEY = "BTN_MODE", "KEY_RECORD"
 HOME_HOLD_SECONDS = 0.6     # F held this long without Vol / Select: Home pressed until F is released
 HOME_TAP_SECONDS = 0.1      # F tap: Home pressed this long (one report would be too short to see)
+# Button test (Controls app): presses are only reported. Two ways out besides the app: hold Start
+# or Select, and no press for a while (a handheld where both are broken).
+TEST_EXIT_BUTTONS = ("start", "select")
+TEST_HOLD_SECONDS = 1.0
+TEST_IDLE_SECONDS = 30.0
 
 
 class Core:
@@ -136,6 +141,11 @@ class Core:
         self.home_down = False      # Home held on the other device (F held, external modes)
         self.home_release_at = None  # F tap: when to release Home
         self.capture_down = False   # Select is held as Capture (F + Select, external modes)
+        self.testing = False        # button test on: nothing below is sent, only noted
+        self.test_seen = set()      # buttons pressed since it started
+        self.test_last = None       # the last of them
+        self.test_press_at = 0.0    # when it was pressed (or the test started)
+        self.test_ended = None      # why the last test ended: hold | idle | screen | mode | app
         self.last_tick = None
         self.acc = [0.0, 0.0, 0.0, 0.0]   # sub-unit accumulators: x, y, wheel v, wheel h
 
@@ -155,7 +165,9 @@ class Core:
         down are swallowed: their release must not act under the new binding. Only data changes
         here; the daemon touches no device for it."""
         out = []
-        if self.mode == "desktop":
+        if self.testing:
+            pass                    # nothing is held down for anyone during a button test
+        elif self.mode == "desktop":
             # Only buttons whose binding changes are let go: a held button must survive an unrelated
             # change (dragging the Controls app's vibration slider holds A while it saves).
             new = dict(DEFAULT_BINDINGS)
@@ -197,6 +209,8 @@ class Core:
     def set_screen_off(self, off, music=False):
         self.screen_off = bool(off)
         self.screen_off_music = bool(off) and bool(music)
+        if self.screen_off:
+            self.test_stop("screen")        # a press must wake the screen again
 
     def axis(self, name, value, t):
         if name not in self.axes:
@@ -208,9 +222,72 @@ class Core:
         return []
 
     def button(self, name, pressed, t):
+        if self.testing:
+            return self._test_button(name, pressed, t)
         if pressed:
             return self._press(name, t)
         return self._release(name, t)
+
+    # ---------------------------------------------------------- button test
+    def test_start(self, t):
+        """The Controls app's button test: from now on presses and sticks do nothing but show up in
+        test_state(). Holding Power still shuts down. Desktop mode only; False if it can't start."""
+        if self.mode != "desktop" or self.screen_off:
+            return False, []
+        if self.testing:
+            return True, []
+        out = self._release_all_desktop(set(self.held) - self.swallowed)
+        out += self._release_combos()
+        if self.osk_pressed_button:
+            out.append(("osk", "release"))
+        self.osk_pressed_button = self.osk_shift_button = self.osk_key_next = None
+        self.osk_next_repeat.clear()
+        self.vol_repeat.clear()
+        self.level_bound.clear()
+        self.dpad_bound.clear()
+        self.scroll_modifiers.clear()
+        self.swallowed |= set(self.held)     # held since before the test: not part of it
+        self.acc = [0.0, 0.0, 0.0, 0.0]
+        self.testing = True
+        self.test_seen, self.test_last, self.test_ended = set(), None, None
+        self.test_press_at = t
+        return True, out
+
+    def test_stop(self, why):
+        """Back to normal. Buttons still down (Start, held to leave) don't act when they are let go."""
+        if not self.testing:
+            return
+        self.testing = False
+        self.test_ended = why
+        self.swallowed |= set(self.held)
+        self.acc = [0.0, 0.0, 0.0, 0.0]
+
+    def _test_button(self, name, pressed, t):
+        self.swallowed.discard(name)
+        if pressed:
+            self.held[name] = t
+            self.test_seen.add(name)
+            self.test_last = name
+            self.test_press_at = t
+            if name == "power":
+                self.power_fired = False
+        else:
+            self.held.pop(name, None)
+        return []
+
+    def _test_tick(self, t):
+        if any(t - self.held[b] >= TEST_HOLD_SECONDS for b in TEST_EXIT_BUTTONS
+               if b in self.held and b not in self.swallowed):
+            self.test_stop("hold")
+        elif t - self.test_press_at >= TEST_IDLE_SECONDS:
+            self.test_stop("idle")
+
+    def test_state(self, t):
+        """What the app shows: buttons down now, buttons that have worked, seconds until it stops."""
+        return {"held": sorted(set(self.held) - self.swallowed), "seen": sorted(self.test_seen),
+                "last": self.test_last,
+                "left": max(0, math.ceil(TEST_IDLE_SECONDS - (t - self.test_press_at))) if self.testing else 0,
+                "ended": self.test_ended}
 
     # -------------------------------------------------------------- presses
     def _press(self, name, t):
@@ -374,6 +451,10 @@ class Core:
         if p is not None and not self.power_fired and t - p >= self.s["power_hold_seconds"]:
             self.power_fired = True
             out.append(("shutdown",))
+
+        if self.testing:
+            self._test_tick(t)
+            return out
 
         # Vol / F+Vol: auto-repeat while held (both modes).
         for name, rep in self.vol_repeat.items():
@@ -566,6 +647,7 @@ class Core:
         return out
 
     def _enter_gamepad(self):
+        self.test_stop("mode")             # asked for from outside (External Controller)
         out = self._release_all_desktop()
         out += self._release_combos()
         self.dpad_bound.clear()            # released just now; their release comes in gamepad mode

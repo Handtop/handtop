@@ -24,7 +24,7 @@ import json
 import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import actions as A  # noqa: E402
 from . import store  # noqa: E402
@@ -56,7 +56,11 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         back = Gtk.Button(label="‹ Back")
         back.connect("clicked", lambda *_: self.back())
         head.pack_start(back, False, False, 0)
-        head.pack_start(_lab("<b>Advanced</b>", markup=True), True, True, 0)
+        head.pack_start(_lab("<b>Advanced</b>", markup=True), False, False, 0)
+        self.adv_profile = _lab("", dim=True)            # what these settings belong to
+        self.adv_profile.set_line_wrap(False)
+        self.adv_profile.set_ellipsize(Pango.EllipsizeMode.END)
+        head.pack_start(self.adv_profile, True, True, 0)
         box.pack_start(head, False, False, 0)
         body = Gtk.Box(spacing=6)
         self.adv = Gtk.Stack()
@@ -96,6 +100,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
                          + ("  (boot partition file)" if lock else ""))
             self.lock_mark(btn, "desktop", button)
 
+        self.adv_profile.set_text("Profile: " + (self.profile_combo.get_active_text() or "Default"))
         self._fill_profile_list()
         self.combos_refresh()
         self.macros_refresh()

@@ -137,6 +137,12 @@ Before 2026-11 the boot-partition file replaced `/etc/rg35xxh/input.conf` as a w
 
 **Stick view** (Controls app): while `$XDG_RUNTIME_DIR/rg35xxh-controls-sticks.want` is younger than 2 s (the app touches it every second), the daemon writes one JSON line to `rg35xxh-controls-sticks` about 30 times a second (every 3rd tick, written to a temporary file and renamed): `lx ly rx ry` as the pointer and scroll logic see them (−1..1 after re-centre offsets and inversion, y down = +), `deadzone`, `mode`. When the flag goes stale the file is removed. A gamepad without stick axes produces no stick data. The app gets the data from the daemon because it holds the gamepad exclusively.
 
+### Button test
+
+The Controls app asks for a [button test](../apps/controls.md#button-test) with `$XDG_RUNTIME_DIR/rg35xxh-controls-test.want`: one line, an id that is new for each test. It touches the file every second; the test ends when the file is older than 2 s or gone. `Core.test_start()` lets go of everything held, then notes presses instead of acting on them; buttons that were already down are not part of the test and don't act when released. `Core` ends it by itself after Start or Select has been held for 1 s, after 30 s without a press, when the screen goes off or when gamepad mode is asked for. The same id can't start a second test.
+
+The answer is one JSON line in `rg35xxh-controls-test`, written at most 30 times a second and only when it changes: `id`, `held`, `seen` (pressed since the start, so a tap shorter than the app's reading interval still counts), `last`, `left` (seconds until it ends without a press), `ended` (`hold`, `idle`, `screen`, `mode`, `app` or null) and `lx ly rx ry`. If it can't be written, the test ends, because the app couldn't show anything.
+
 **Minimal controls** (`config.minimal_problems()`): the pointer must still move (stick: dead zone ≤ 0.6 and speed ≥ 60 px/s, or D-pad ≥ 60 px/s) and some button must give a left click. The Controls app warns before a change that breaks either, then starts the usual countdown.
 
 ## Stopping, restarting, one instance

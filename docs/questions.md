@@ -5,7 +5,7 @@ What testers and users have run into, so the next person doesn't have to find ou
 ## Apps and the desktop
 
 ### The Controls app doesn't light up when I press a button
-That's by design: the drawing is for picking what a button does, not for testing it. A button lights up when the pointer is over it and it can be changed; click it to change it. Your buttons work if they work on the desktop. A live button test, a clearer highlight and per-model drawings are planned ([apps/controls.md](apps/controls.md#planned)).
+That's by design: the drawing is for picking what a button does, not for testing it. A button lights up when the pointer is over it and it can be changed; click it to change it. To see which buttons work, choose **Test** below the drawing: each one lights up while you press it ([apps/controls.md](apps/controls.md#button-test)). Handtop versions without **Test** don't have it yet; there, your buttons work if they work on the desktop.
 
 Credit: [StoneLeprecon](https://github.com/StoneLeprecon), [RG35XX SP test report (#66)](https://github.com/Handtop/handtop/issues/66).
 

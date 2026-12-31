@@ -807,6 +807,7 @@ def test_joypad_without_ev_abs_maps_buttons_and_skips_stick_work(monkeypatch, tm
     d.core.request_desktop()
     d.ticks = 9
     d.stick_feed = d.osk_visible = False
+    d.test_id = None
     for method in ("_layout_reload", "_config_reload", "_haptic_requests", "_haptic_preview",
                    "_rec_check", "_focus_check"):
         monkeypatch.setattr(d, method, lambda *args: None)
@@ -1289,6 +1290,56 @@ def test_stick_feed_only_while_the_app_asks(monkeypatch, tmp_path):
     os.utime(tmp_path / daemon.STICK_WANT, (old, old))
     d._stick_feed_check()
     assert not d.stick_feed and not (tmp_path / daemon.STICK_FEED).exists()
+
+
+def test_button_test_answers_each_request_once(monkeypatch, tmp_path):
+    import json
+    import time
+    monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / name))
+    want, feed = tmp_path / daemon.TEST_WANT, tmp_path / daemon.TEST_FEED
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    d.core = daemon.Core()
+    d.test_id = d.test_written = None
+    ran = []
+    d._run = ran.extend
+    d._test_check(0)
+    assert not d.core.testing and not feed.exists()
+    want.write_text("one\n")
+    d._test_check(1)
+    d.core.button("a", True, 1.5)
+    d._test_write(1.5)
+    data = json.loads(feed.read_text())
+    assert data["id"] == "one" and data["held"] == data["seen"] == ["a"] and data["left"] == 30
+    assert ran == [] and data["lx"] == 0.0
+    d.core.button("a", False, 1.6)
+    d.core.tick(40)                                     # nobody pressed anything
+    d._test_write(40)
+    assert json.loads(feed.read_text())["ended"] == "idle"
+    d._test_check(40.1)
+    assert not d.core.testing                           # the same request doesn't start another
+    want.write_text("two\n")
+    d._test_check(41)
+    assert d.core.testing
+    old = time.time() - 5                               # the app is gone
+    os.utime(want, (old, old))
+    d._test_check(46)
+    assert not d.core.testing and not feed.exists() and d.test_id is None
+
+
+def test_button_test_ends_when_it_cannot_answer(monkeypatch, tmp_path):
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / name))
+    d.core = daemon.Core()
+    d.test_id = d.test_written = None
+    d._run = lambda actions: None
+    (tmp_path / daemon.TEST_WANT).write_text("one\n")
+    d._test_check(0)
+    monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / "gone" / name))
+    d._test_write(0.1)
+    assert not d.core.testing                           # the buttons work again
+    monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / name))
+    d._test_check(0.2)
+    assert not d.core.testing
 
 
 def _macro_daemon(monkeypatch, tmp_path):
