@@ -81,6 +81,7 @@ STATE = os.path.join(CONF, "display-mode")
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 OSK_FLAG = os.path.join(RUN, "rg35xxh-osk-panel")
 PICKER_FLAG = os.path.join(RUN, "rg35xxh-display-picker")
+HDMI_5V_SEARCH = "/sys/devices/platform/handtop-hdmi-5v/search"
 DOCKED_FLAG = os.path.join(RUN, "rg35xxh-docked")   # a monitor was connected in this session
 PICKER_PID = os.path.join(RUN, "rg35xxh-display-picker.pid")
 POINTER_LAYOUT = os.path.join(RUN, "rg35xxh-pointer-layout")   # for the input daemon's pointer speed
@@ -1320,6 +1321,16 @@ def picker(auto):
     return 0
 
 
+def look_for_display():
+    """On battery the HDMI 5 V module looks for a display every 3 s (docs/kernel.md). Opening the
+    app keeps the 5 V on for a minute, so that slow displays and adapters are found too."""
+    try:
+        with open(HDMI_5V_SEARCH, "w") as f:
+            f.write("1")
+    except OSError:
+        pass                              # no such module on this model
+
+
 def run_picker(auto):
     import gi
     gi.require_version("Gtk", "3.0")
@@ -1333,6 +1344,8 @@ def run_picker(auto):
     if docked:
         open(PICKER_FLAG, "w").close()
         outs = apply(why="picker open")
+    else:
+        look_for_display()
     P = palette()
     st = {"current": mode(), "selected": None, "hover": None, "ext": ext,
           "info": describe(ext), "mirror_size": mirror_size(outs),

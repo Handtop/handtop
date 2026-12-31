@@ -139,7 +139,7 @@ Details: [docs/apps/update.md](docs/apps/update.md).
 
 ## External display
 
-Plug a monitor into the mini HDMI port at any time (hot-plug). The **Display** app opens on the handheld by itself (the monitor stays dark meanwhile, so the pointer is on the handheld): pick a layout, or leave it for 5 s to keep the last one. Open it again any time from **Apps → Display**.
+Plug a monitor into the mini HDMI port at any time (hot-plug). The **Display** app opens on the handheld by itself (the monitor stays dark meanwhile, so the pointer is on the handheld): pick a layout, or leave it for 5 s to keep the last one. Open it again any time from **Apps → Display**. More in the [Display guide](docs/apps/display.md).
 
 - **Monitor only:** the desktop moves to the monitor; the handheld screen becomes a full-size on-screen keyboard
 - **Extend:** the monitor and the handheld screen form one desktop, the handheld below the monitor (move the pointer off the monitor's bottom edge, in its middle)

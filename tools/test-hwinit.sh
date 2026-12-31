@@ -19,11 +19,13 @@ case "$HWINIT_TEST_PROFILE:$2" in
   rg35xx-h:platform.leds.status|rg40xx-v:platform.leds.status|status-only:platform.leds.status) echo status ;;
   rg40xx-v:outputs.rgb_leds) echo true ;;
   rg35xx-h:outputs.rgb_leds) echo false ;;
+  rg35xx-h:outputs.hdmi_5v) echo true ;;
   *) echo 'handtop-profile: no such key' >&2; exit 3 ;;
 esac
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/rfkill"
 cp "$T/bin/rfkill" "$T/bin/amixer"
+printf '#!/bin/sh\necho "$*" >> "%s/modprobe.txt"\n' "$T" > "$T/bin/modprobe"
 chmod +x "$T/bin/"*
 
 led() {
@@ -58,6 +60,9 @@ expect green:power 1
 expect red:status 0
 expect rgb:kbd_backlight 9
 echo "ok    H profile powers green on then red off and leaves RGB alone"
+[ "$(cat "$T/modprobe.txt")" = handtop-hdmi-5v ]
+safe_rm "$T/modprobe.txt"
+echo "ok    H profile loads the HDMI 5 V module"
 
 led green:power
 led red:status
@@ -96,6 +101,8 @@ expect blue:status 0
 expect rgb:kbd_backlight 9
 [ ! -s "$T/out.txt" ]
 echo "ok    missing LED keys on a usable profile leave those functions alone"
+[ ! -e "$T/modprobe.txt" ]
+echo "ok    no other profile loads the HDMI 5 V module"
 
 led red:status
 led blue:status

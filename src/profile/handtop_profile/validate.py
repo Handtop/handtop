@@ -14,7 +14,7 @@ FACTS_NAME = "h700-20261001-facts.json"
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _GPIO_PINS = {"h700": {"PE6"}}
 _IDENTITY_KEYS = {"schema", "id", "name", "platform"}
-_OPTIONAL_KEYS = {"sources", "unconfirmed", "boot.check"}
+_OPTIONAL_KEYS = {"sources", "unconfirmed", "boot.check", "outputs.hdmi_5v"}
 
 
 def _is_id(value):
@@ -102,7 +102,7 @@ _MODEL_FIELDS = {
 }
 _MODEL_FIELDS_V2 = {
     **_MODEL_FIELDS,
-    "outputs": {**_MODEL_FIELDS["outputs"], "rgb_leds": _BOOL},
+    "outputs": {**_MODEL_FIELDS["outputs"], "rgb_leds": _BOOL, "hdmi_5v": _BOOL},
 }
 _VARIANT_FIELDS = {"dtb": ("expected a .dtb filename", _dtb_name)}
 _USB_PORT_FIELDS = {

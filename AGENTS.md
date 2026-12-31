@@ -10,7 +10,7 @@ Code here runs on a handheld with a fragile kernel driver stack. A careless chan
 
 - Follow **[docs/hardware-safety.md](docs/hardware-safety.md)** and go through its checklist for every such change. Copy the checklist into the PR description with your answers.
 - Read the per-component rules before editing a component, for example "Stopping, restarting, one instance" in [docs/services/input-daemon.md](docs/services/input-daemon.md).
-- Never write to the power chip, regulators or charging limits (`axp*`, `regulator`, `input_current_limit`, `/dev/mem`, `i2cset`).
+- Never write to the power chip, regulators or charging limits (`axp*`, `regulator`, `input_current_limit`, `/dev/mem`, `i2cset`). The one exception, the HDMI port's 5 V, is described in rule 6.4 of the hardware safety rules.
 - Never run the input daemon, or anything that opens `/dev/input` or `/dev/uinput`, inside the build chroot or on the build host.
 
 ## Trade-offs: ask before you implement

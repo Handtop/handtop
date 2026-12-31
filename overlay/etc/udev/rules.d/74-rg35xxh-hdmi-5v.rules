@@ -1,0 +1,2 @@
+# The Display app (group "video") may ask the HDMI 5 V module to look for a display for a minute.
+SUBSYSTEM=="platform", KERNEL=="handtop-hdmi-5v", ACTION=="add", RUN+="/bin/chgrp video /sys%p/search", RUN+="/bin/chmod g+w /sys%p/search"

@@ -194,6 +194,17 @@ def test_shipped_schema2_profiles(model, rgb_leds):
     assert profile.get("outputs.rgb_leds") is rgb_leds
 
 
+def test_hdmi_5v_only_where_it_was_checked():
+    assert load("rg35xx-h", REPO / "ports/profiles").get("outputs.hdmi_5v") is True
+    for model in ("rg35xx-sp", "rg40xx-v", "rgcubexx"):
+        assert "hdmi_5v" not in load(model, REPO / "ports/profiles").model["outputs"]
+
+
+def test_hdmi_5v_is_a_sourced_boolean(schema2, capsys):
+    replace(schema2 / MODEL, "rgb_leds = false", 'rgb_leds = false\nhdmi_5v = "yes"')
+    rejected(schema2, capsys, "outputs.hdmi_5v", "expected a boolean")
+
+
 def test_read_only_retries(root):
     original = load().model
     replace(root / MODEL, 'pull = "up"', 'pull = "none"')

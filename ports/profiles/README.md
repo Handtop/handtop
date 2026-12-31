@@ -23,13 +23,14 @@ under `"boot.check"` in `[unconfirmed]`.
 ## Schema 2
 
 Schema 1 profiles still load. Set `schema = 2` to add the fields below to a
-profile. Each field needs a `[sources]` entry.
+profile. Each field that is set needs a `[sources]` entry.
 
 | Profile | Key | Value |
 |---|---|---|
 | Platform | `display.internal_output` | Internal Wayland connector name (`"DSI-1"` on H700) |
 | Platform | `leds.power`, `leds.status` | LED function suffixes such as `"power"` and `"status"` |
 | Model | `outputs.rgb_leds` | Boolean indicating the presence of RGB stick LEDs |
+| Model | `outputs.hdmi_5v` | Optional. `true` loads the module that feeds the HDMI port on battery ([docs/kernel.md](../../docs/kernel.md#handtop-hdmi-5vko-new-hdmi-5-v-on-battery)). Only after a check on that model's hardware; its source is that check. Left out, HDMI works as the device tree sets it up |
 
 Run `tools/profiles/check.py` from the repository root. Pass `--root DIR` to
 check another profile tree against the same repository evidence and defaults.

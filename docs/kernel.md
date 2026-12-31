@@ -25,6 +25,7 @@ Rejected for now: building our own GCC 16 cross compiler (a toolchain to build, 
 | `uhid.ko` | Not built (`# CONFIG_UHID is not set`) | **Added**: the kernel's own uhid driver, unchanged | Bluetooth LE keyboards, mice and gamepads (HID over GATT) | `build/06e-uhid.sh` |
 | `rfcomm.ko` | Not built (`# CONFIG_BT_RFCOMM is not set`) | **Added**: the kernel's own RFCOMM socket layer, unchanged | Microphones of Bluetooth headsets (HFP/HSP) | `build/06g-rfcomm.sh` |
 | `snd_soc_sunxi_ahub_dam.ko`, `snd_soc_sunxi_ahub.ko`, `snd_soc_sunxi_machine.ko` | Disabled since its 6.19 kernel (the device tree still has the hardware) | **Added**: Allwinner's audio hub driver as MiniMyth2 maintains it + 1 local patch | HDMI sound | `build/06f-hdmi-audio.sh`, `build/kernel/hdmi-audio/` |
+| `handtop-hdmi-5v.ko` | Not there; the HDMI port has no 5 V on battery | **New**: Handtop's own module | Many TVs and monitors stay invisible without the 5 V | `build/06h-hdmi-5v.sh`, `build/kernel/hdmi-5v/` |
 | `rocknix-singleadc-joypad.ko` | ROCKNIX's build of rocknix-joypad `d02ed13` | **Replaced**: same source + a locking fix in the rumble path | A change of vibration strength could freeze the whole handheld | `build/06d-joypad.sh`, `build/kernel/rocknix-joypad/` |
 | U-Boot, `KERNEL`, all other modules, firmware | ROCKNIX's | Unchanged | | `build/02-extract-rocknix.sh`, `build/06-hardware.sh` |
 
@@ -83,6 +84,35 @@ The sound card is "HDMI", always the second card (the speaker's driver is built 
 
 Tested 2026-12-28 on an RG35XX H (DDR4) with the modules loaded by hand, on a monitor and a Samsung TV: right speed and pitch at 48 and 44.1 kHz, through ALSA and PipeWire, with the speaker playing at the same time, and after unplugging and plugging in again. On 2026-12-29 also after a sleep.
 
+### `handtop-hdmi-5v.ko` (new, HDMI 5 V on battery)
+
+An HDMI source has to feed 5 V into the cable. Many displays report themselves only when they get it. On these handhelds it comes from the charger or from the power chip's 5 V booster, and the device tree switches the booster on only for USB host mode. So on battery a TV could stay invisible, whatever the cable ([evidence](../ports/evidence/rg35xx-h.md#hdmi-5-v)).
+
+The module asks for the booster through the kernel's regulator framework, the way USB host mode does. The framework counts its users, so HDMI and USB can both want it. The device tree could do the same, but it is on the boot partition, where only a new image reaches it, and it would keep the booster on with a charger connected.
+
+**When the 5 V is on** (`logic.h`, tested by `tests/test_hdmi_5v.py`):
+
+| Situation | 5 V |
+|---|---|
+| Charger connected, and 3 s after one appears (it comes and goes while it connects) | Off, always. The charger feeds the port |
+| Asleep, shutting down | Off |
+| No display | On for 0.1 s every 3 s, and for 1 s every 30 s |
+| A display answers, or reports itself without the 5 V | Stays on |
+| The display is gone for 3 s | Off, looking again. A TV that wakes up drops out for less |
+| The first minute after the start, after waking up, after the charger is pulled, and after opening the Display app | On without a break |
+| Battery under 15 % | No looking; a picture that is on stays |
+| Battery at 5 % (Handtop shuts down) | Off |
+
+**Why short looks.** Always on costs roughly as much as 27 points of brightness with nothing plugged in. A TV answers about 30 ms after the 5 V comes on, so 0.1 s is enough, and the 5 V is on for about 6 % of the time. The price: on battery a display appears up to 3 s after plugging it in, a slow one or an adapter up to 30 s. A TV in standby reports itself as plugged in, so the 5 V stays on, and so does the handheld ([no auto-sleep with HDMI connected](apps/power-menu.md)).
+
+**Safety.** This is Handtop's one exception to "nothing writes to the power chip" ([hardware-safety.md](hardware-safety.md#6-power-states-and-radios)). A value that can't be read counts as the unsafe one; an error while switching on ends it until the next start. The plug signal is read through the HDMI driver's own registers, never written.
+
+- **Per model:** `rg35xxh-hwinit` loads it only when the model's profile has `outputs.hdmi_5v = true`. Everywhere else HDMI works as before. To try it on another H700 model: `sudo modprobe handtop-hdmi-5v`, on battery; a restart undoes it.
+- **Look at it:** `cat /sys/devices/platform/handtop-hdmi-5v/state` (group video may write to `search` there: look for a minute). The kernel log has one line when a display is found and one when it goes.
+- **Switch it off:** until the next start `echo 0 | sudo tee /sys/module/handtop_hdmi_5v/parameters/enabled`. For good, or when the handheld doesn't start: put the card in a PC and add `module_blacklist=handtop_hdmi_5v` to the `APPEND` line in `extlinux/extlinux.conf` on the boot partition.
+
+Tested 2026-12-31 on an RG35XX H (DDR4), loaded by hand, on battery with a Samsung TV and a Hansung monitor: both found, also after replugging; the TV back about a second after waking up; off and on with its remote without losing the 5 V. Charger in and out three times: off within one or two samples of a log taken every 40 ms. No kernel errors.
+
 ### `rocknix-singleadc-joypad.ko` (replaced, rumble fix)
 
 The gamepad and vibration motor driver comes from ROCKNIX's separate [rocknix-joypad](https://github.com/ROCKNIX/rocknix-joypad) package; `06d-joypad.sh` downloads the exact commit ROCKNIX 20261001 builds (`JOYPAD_COMMIT`, checksum from ROCKNIX's `package.mk`), applies `build/kernel/rocknix-joypad/0001-rumble-no-mutex-in-atomic-context.patch`, builds it for H700 and installs it **over ROCKNIX's file** (same path, `rocknix-joypad/rocknix-singleadc-joypad.ko`). Its imports are identical to ROCKNIX's build of the same source.
@@ -99,7 +129,7 @@ Worth reporting upstream to ROCKNIX (the same driver is used on their other devi
 
 ## Packaging (updates without reflashing)
 
-The nine modules Handtop builds (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
+The ten modules Handtop builds (`build/pkg/modules.txt`) ship as one package, `handtop-modules-h700-<kernel>` (`build/pkg/build-platform-debs.py`, run by `09b`), pulled in by `handtop-platform-h700`. They only fit the exact `KERNEL` on the boot partition, which changes only by reflashing, so:
 
 - `06-hardware.sh` writes `/etc/handtop/boot-abi` (platform, ROCKNIX release, kernel release, SHA-256 of `KERNEL`); ROCKNIX's DDR3 and DDR4 images carry the same `KERNEL` (checked 2026-11-18).
 - The package's `preinst` refuses to unpack unless `boot-abi` names the `KERNEL` it was built for. The Update app doesn't get that far: on a card with another kernel it holds Handtop's packages and offers only Debian's updates, saying a new image is needed ([services/update.md](services/update.md)).
@@ -112,5 +142,5 @@ Tested 2026-11-18 on a copy of the rootfs: installed and owned; an upgrade kept 
 
 1. Set `ROCKNIX_VERSION` in `build/platforms/h700.sh` (the image checksums come from ROCKNIX's own `.sha256` files, `build/01-fetch-rocknix.sh`), and `JOYPAD_COMMIT` / `JOYPAD_SHA256` there from that release's `projects/ROCKNIX/packages/linux-drivers/rocknix-joypad/package.mk`.
 2. Check whether that release's rocknix-joypad has the rumble locking fix (merged upstream in November 2026). If so, retire Handtop's own build of the driver: remove `06d-joypad.sh` **and its call in `build/build-rootfs.sh`** and the patch, take `rocknix-singleadc-joypad.ko` out of `build/pkg/modules.txt` (the modules package then no longer replaces ROCKNIX's file, and `joypad=previous` has nothing to switch to: update [services/update.md](services/update.md) and the recovery tests), and re-test vibration.
-3. `06b`–`06g` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID or RFCOMM setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, or a symbol version differs; fix those before building an image.
-4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, HDMI sound, and a recording from a Bluetooth headset.
+3. `06b`–`06h` stop if a patch no longer applies, `f_fs.c` changed, ROCKNIX's UHID or RFCOMM setting changed, ROCKNIX enabled its own audio hub driver again or dropped it from the device tree, the device tree feeds the HDMI port itself or has no `boost` any more, or a symbol version differs; fix those before building an image.
+4. Re-test on a device: video decoding, Wired Controller mode, vibration (`tools/motor-stress.py random 300`) a Bluetooth LE mouse or keyboard, HDMI sound, a TV on battery, and a recording from a Bluetooth headset.
