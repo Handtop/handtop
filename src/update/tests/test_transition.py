@@ -261,7 +261,7 @@ def test_incomplete_coverage_never_verifies(w, case):
 def test_debian_results_still_downloadable(w):
     commands(w, "Origin: Debian\nSuite: stable\n")
     w.plan_transaction.return_value = ([dict(name="openssl", origin="Debian", new="2")], False, [])
-    w.archive_info = Mock(return_value={"openssl": {"size": 1048576}})
+    w.plan_size = Mock(return_value=1048576)
     assert w.cmd_check() == 0
     assert answer(w)["debian"] == 1 and answer(w)["download_mb"] == 1
     assert not w.read_json(w.CHECKED)["ok"]
@@ -337,7 +337,7 @@ def test_failed_attempt_invalidates_older_check(w, failure):
             w.repair_testing = Mock(side_effect=OSError("disk full"))
         elif failure == "size":
             w.plan_transaction.return_value = ([dict(name="app", origin="Debian")], False, [])
-            w.archive_info = Mock(side_effect=w.Fail("size"))
+            w.plan_size = Mock(side_effect=w.Fail("size"))
         elif failure == "timeout":
             w.source_coverage = Mock(side_effect=subprocess.TimeoutExpired("apt-get", 1))
         else:

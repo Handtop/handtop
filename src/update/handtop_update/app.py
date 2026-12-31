@@ -5,7 +5,7 @@ and A; Escape (B) goes back to the main page.
              files), Check for updates, Advanced
   Results    Handtop's release and its notes, a "needs a new image" notice, Debian's updates (count,
              Show lists them), Download (size)
-  Download   apt's progress by bytes, then file checks and preparation
+  Download   a line for each step; a bar with apt's percentage while files are fetched
   Ready      what will be installed, whether going back is possible; Restart and install, Install and
              power off, Cancel update
   Scheduled  installs at the next restart: Restart now, Cancel update
@@ -355,10 +355,29 @@ class App:
         self.busy_label.set_justify(Gtk.Justification.CENTER)
         p.pack_start(self.busy_label, False, False, 0)
         self.busy_bar = None
-        if progress:
+        if progress:                                 # its place is kept, so nothing moves when it shows
             self.busy_bar = Gtk.ProgressBar()
+            self.busy_bar.set_opacity(0)
             p.pack_start(self.busy_bar, False, False, 0)
         self._set("busy", p)
+
+    def _follow_worker(self, text):
+        """While this busy page is up, show what the worker does. text: worker.progress() -> (line, fraction
+        for the bar or None)."""
+        started, label, bar, shown = time.monotonic(), self.busy_label, self.busy_bar, 0
+
+        def tick():
+            nonlocal shown
+            if self.stack.get_visible_child_name() != "busy" or self.busy_label is not label:
+                return False
+            line, fraction = text(W.progress(started))
+            label.set_text(line)
+            if bar is not None:
+                shown = 0 if fraction is None else max(shown, fraction)     # apt's estimate can go back
+                bar.set_opacity(0 if fraction is None else 1)
+                bar.set_fraction(shown)
+            return True
+        GLib.timeout_add(500, tick)
 
     # ---- main ---------------------------------------------------------------------------------------
 
@@ -473,6 +492,8 @@ class App:
             if not sync and not plausible:
                 return {"ok": False, "clock": True}
             GLib.idle_add(self.busy_label.set_text, "Checking for updates…")
+            GLib.idle_add(self._follow_worker,
+                          lambda progress: (M.STEPS.get(progress and progress[0], "Checking for updates…"), None))
             return W.call("check")
         self._run(work, lambda res: self._check_done(res, show_list))
 
@@ -534,8 +555,8 @@ class App:
         if s["debian"]:
             body.pack_start(_label("DEBIAN", cls="rg-section"), False, False, 6)
             row = Gtk.Box(spacing=8)
-            row.pack_start(_label("%d updates to Debian's packages (security fixes included when there are any)"
-                                  % len(s["debian"])), True, True, 0)
+            row.pack_start(_label("%s to Debian's packages (security fixes included when there are any)"
+                                  % M.count(len(s["debian"]), "update")), True, True, 0)
             listbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             for n, old, new in s["debian"]:
                 listbox.pack_start(_label("%s   %s → %s" % (n, old, new), dim=True, wrap=True), False, False, 0)
@@ -574,33 +595,14 @@ class App:
 
     def _do_download(self):
         total = (self.check or {}).get("download_mb") or 0
-        self._show_busy("Downloading…", progress=True)
-        started = time.monotonic()
-        bar = self.busy_bar
-        checking_files = False
+        fetched = False
 
-        def tick():
-            nonlocal checking_files
-            if self.stack.get_visible_child_name() != "busy" or self.busy_bar is not bar:
-                return False
-            if not checking_files:
-                percent = W.download_percent(started)
-                if percent is not None:
-                    fraction = percent / 100
-                    label = "Downloading… %d %%" % percent
-                else:
-                    got = W.downloaded_mb()
-                    fraction = got / total if total else 1.0
-                    label = "Downloading… %s of %s" % (M.mb(got), M.mb(total))
-                checking_files = fraction >= 1.0
-                if not checking_files:
-                    bar.set_fraction(max(bar.get_fraction(), fraction))
-                    self.busy_label.set_text(label)
-            if checking_files:
-                bar.pulse()
-                self.busy_label.set_text("Checking the files and keeping the current release for going back…")
-            return True
-        GLib.timeout_add(500, tick)
+        def text(progress):
+            nonlocal fetched
+            fetched = fetched or (progress is not None and progress[0] == "fetch")
+            return M.download_text(progress, W.downloaded_mb(), total, fetched)
+        self._show_busy(text(None)[0], progress=True)
+        self._follow_worker(text)
 
         def done(res):
             if not res.get("ok"):
@@ -618,9 +620,9 @@ class App:
         target = st.get("target_version")
         body.pack_start(_title("Ready to install" + (" Handtop " + M.short_version(target) if target else "")),
                         False, False, 0)
-        body.pack_start(_label("%d packages are downloaded. They'll install while the handheld restarts. "
+        body.pack_start(_label("%s downloaded. The installation runs while the handheld restarts. "
                                "This takes a few minutes. You'll see progress on screen."
-                               % (st.get("packages") or 0)), False, False, 0)
+                               % M.count(st.get("packages") or 0, "package")), False, False, 0)
         body.pack_start(_label(RESTART_NOTE), False, False, 0)
         body.pack_start(_label(M.rollback_text(st, st.get("previous_release")), dim=True), False, False, 0)
         body.pack_start(_label("Needs 40 % battery or the charger, and no controller mode running.", dim=True),
@@ -690,7 +692,7 @@ class App:
         if error:
             body.pack_start(self._error_box(error)[0], False, False, 0)
         after = "then the handheld switches off" if st.get("after") == "poweroff" else "then the desktop starts again"
-        body.pack_start(_label("%d packages; %s." % (st.get("packages") or 0, after)), False, False, 0)
+        body.pack_start(_label("%s; %s." % (M.count(st.get("packages") or 0, "package"), after)), False, False, 0)
         body.pack_start(_label(M.rollback_text(st, st.get("previous_release")), dim=True), False, False, 0)
         row = Gtk.Box(spacing=8)
         row.pack_start(_button("Cancel update", self._do_cancel), False, False, 0)

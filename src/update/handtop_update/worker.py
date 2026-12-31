@@ -147,8 +147,9 @@ def downloaded_mb():
     return total / (1 << 20)
 
 
-def download_percent(started):
-    """Recent apt progress for this download, or None for older workers or unavailable data."""
+def progress(started):
+    """(step, percent or None) of the running check or download, or None when nothing is known.
+    Workers from before the steps only report the percentage of a download."""
     if FAKE:
         return None
     try:
@@ -163,13 +164,12 @@ def download_percent(started):
         if len(data) > 256:
             return None
         value = json.loads(data)
-        now = time.monotonic()
-        stamp, percent = value["time"], value["percent"]
-        if (type(stamp) in (int, float) and type(percent) in (int, float)
-                and math.isfinite(percent) and 0 <= percent <= 100
-                and max(started, now - 3) <= stamp <= now):
-            return percent
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        stamp, step, percent = value["time"], value.get("step", "fetch"), value.get("percent")
+        if (type(stamp) in (int, float) and started <= stamp <= time.monotonic() and type(step) is str
+                and (percent is None or (type(percent) in (int, float) and math.isfinite(percent)
+                                         and 0 <= percent <= 100))):
+            return step, percent
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         pass
     return None
 

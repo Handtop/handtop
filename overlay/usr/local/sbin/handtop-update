@@ -27,6 +27,7 @@ to do anything the plan didn't approve. The Update app runs status, check, downl
 cancel and channel through sudo (/etc/sudoers.d/rg35xxh-update). recovery.txt is handled by
 handtop-recovery, a separate small script.
 """
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -51,6 +52,7 @@ RESULT = STATE + "/last-result.json"
 CHECKED = STATE + "/checked.json"
 CACHE = STATE + "/cache"                # the plan's .debs
 LISTS = STATE + "/lists"                # the package lists the plan was made from (hard links)
+FROZEN_CACHE = STATE + "/lists-cache"   # apt's index of those lists, only while a download is prepared
 PREFS = STATE + "/prefs.d"              # preferences for a plan that holds Handtop back (new image)
 EMPTY = STATE + "/empty"
 PREVIOUS = STATE + "/previous"          # the release to go back to (handtop=previous)
@@ -792,10 +794,15 @@ def controller_mode_active():
 
 # ---- what apt would do ----------------------------------------------------------------------------
 
+_frozen_cache = []
+
+
 def apt_opts(frozen=False, held=False):
     o = []
     if frozen:
-        o += ["-o", "Dir::State::Lists=" + LISTS, "-o", "Dir::Cache::pkgcache=",
+        # Without a cache file every apt command reads all the lists again (4-5 s on the handheld).
+        cache = FROZEN_CACHE + "/pkgcache.bin" if _frozen_cache else ""
+        o += ["-o", "Dir::State::Lists=" + LISTS, "-o", "Dir::Cache::pkgcache=" + cache,
               "-o", "Dir::Cache::srcpkgcache="]
     if held:
         o += ["-o", "Dir::Etc::PreferencesParts=" + PREFS]
@@ -1198,21 +1205,22 @@ def public_diagnostic(line):
 
 
 def cmd_check():
-    with lock():
+    with lock(), shown_steps():
+        show_step("lists")
         check = invalidate_check()
         repair_testing()
-        warnings = hold_warnings()
         p = run(["apt-get", "update", "-q", "--error-on=any"], timeout=600, check=False)
         problems = [public_diagnostic(l) for l in p.stdout.splitlines() if l.startswith(("E:", "W:", "Err:"))]
         if p.returncode != 0:
             out({"ok": False, "error": "could not refresh every package list", "details": problems})
             return 1
+        show_step("plan")
+        warnings = hold_warnings()      # after the refresh: it left apt's index of the new lists ready
         coverage = source_coverage()
         inst, held, bad = plan_transaction(frozen=False)
         handtop = [i for i in inst if "Handtop" in i["origin"] or is_handtop(i["name"])]
         meta = next((i for i in inst if i["name"] == "handtop"), None)
-        size = sum(v["size"] for v in archive_info(apt_opts(False, held), held, hashes=False).values()) \
-            if inst else 0
+        size = plan_size(inst, apt_opts(False, held), held) if inst else 0
         notes = release_notes(meta["new"]) if meta else None
         # A complete plan from configured sources is still useful (e.g. Debian security updates).
         # Only a verified Handtop check can clear the reminder or support an all-clear.
@@ -1249,6 +1257,37 @@ def freeze_lists():
             os.link(p, os.path.join(tmp, f))   # apt replaces lists by rename: the link keeps this copy
     rmtree(LISTS)
     os.rename(tmp, LISTS)
+
+
+@contextlib.contextmanager
+def frozen_cache():
+    """Keep apt's index of the frozen lists for the commands inside. apt checks the file against the
+    lists and dpkg's status every time and rebuilds it when anything differs or it is damaged. It is
+    not kept for the maintenance boot, which reads the lists themselves."""
+    rmtree(FROZEN_CACHE)
+    os.makedirs(FROZEN_CACHE)
+    _frozen_cache.append(True)
+    try:
+        yield
+    finally:
+        _frozen_cache.clear()
+        rmtree(FROZEN_CACHE)
+
+
+def plan_size(inst, opts, held):
+    """Bytes to download for the offer, from the package indexes: apt would work the upgrade out
+    again for its download list (7 s). The download itself uses that list."""
+    want = {(i["name"].split(":")[0], i["new"]) for i in inst}
+    p = run(["apt-cache", "show"] + opts + ["%s=%s" % (i["name"], i["new"]) for i in inst],
+            timeout=300, check=False)
+    sizes = {}
+    for st in p.stdout.split("\n\n"):
+        f = dict(re.findall(r"^(Package|Version|Size): (\S+)$", st, re.M))
+        if (f.get("Package"), f.get("Version")) in want and f.get("Size", "").isdigit():
+            sizes[f["Package"], f["Version"]] = int(f["Size"])
+    if len(sizes) == len(want) == len(inst):
+        return sum(sizes.values())
+    return sum(v["size"] for v in archive_info(opts, held, hashes=False).values())
 
 
 def archive_info(opts, held, hashes=True, what=("dist-upgrade",)):
@@ -1345,7 +1384,8 @@ def stage_previous(plan_id, opts, need_mb=0):
             rmtree(tmp)
             raise Fail("not enough free space to keep the current release for going back and install the "
                        "update (%d MB free, %d MB needed)" % (mb, prev_mb + need_mb + 200))
-    p = run(["apt-get", "download", "-q"] + opts + want, timeout=1800, check=False, cwd=tmp) if want else None
+    p = download_archives(["apt-get", "download", "-q"] + opts + want, "keep",
+                          timeout=1800, check=False, cwd=tmp) if want else None
     os.chown(tmp, 0, 0)
     pkgs, missing = [], []
     for n in names:
@@ -1519,8 +1559,9 @@ def download_percent(line):
 
 
 class DownloadProgress:
-    def __init__(self, fd):
+    def __init__(self, fd, step="fetch"):
         self.fd = fd
+        self.step = step
         self.offset = 0
         self.last = float("-inf")
 
@@ -1541,10 +1582,7 @@ class DownloadProgress:
             now = time.monotonic()
             if now - self.last >= 0.5:
                 self.last = now
-                check_download_progress_directory()
-                # The shared atomic writer expects a regular staging file or no file.
-                unlink(DOWNLOAD_PROGRESS + ".new")
-                write_json(DOWNLOAD_PROGRESS, {"percent": percent, "time": now})
+                write_progress({"step": self.step, "percent": percent, "time": now})
         except OSError:
             pass                           # Progress never decides the download outcome.
 
@@ -1555,27 +1593,63 @@ def check_download_progress_directory():
         raise OSError("unsafe update progress directory")
 
 
-def download_archives(cmd):
-    try:
-        directory = os.path.dirname(DOWNLOAD_PROGRESS)
+def write_progress(record):
+    check_download_progress_directory()
+    # The shared atomic writer expects a regular staging file or no file.
+    unlink(DOWNLOAD_PROGRESS + ".new")
+    write_json(DOWNLOAD_PROGRESS, record)
+
+
+_showing = []
+
+
+def show_step(step):
+    """What this command is doing now, for the app: "lists" and "plan" while checking; "plan",
+    "fetch", "verify", "keep" and "trial" while downloading. "fetch" and "keep" get a percentage
+    once files are being fetched (DownloadProgress)."""
+    if _showing:
         try:
-            os.mkdir(directory, 0o755)
+            write_progress({"step": step, "time": time.monotonic()})
+        except OSError:
+            pass                           # Progress never decides the outcome.
+
+
+@contextlib.contextmanager
+def shown_steps():
+    """The app follows this command's steps in DOWNLOAD_PROGRESS; it is gone when the command ends."""
+    try:
+        try:
+            os.mkdir(os.path.dirname(DOWNLOAD_PROGRESS), 0o755)
         except FileExistsError:
             pass
         check_download_progress_directory()
         unlink(DOWNLOAD_PROGRESS)
-        fd = os.memfd_create("handtop-apt-download")
-    except (AttributeError, OSError):
-        return run(cmd, timeout=3600)
+        _showing.append(True)
+    except OSError:
+        pass
     try:
-        return run(cmd, timeout=3600, progress=DownloadProgress(fd))
+        yield
     finally:
+        _showing.clear()
         for path in (DOWNLOAD_PROGRESS, DOWNLOAD_PROGRESS + ".new"):
             try:
                 check_download_progress_directory()
                 unlink(path)
             except OSError:
                 pass
+
+
+def download_archives(cmd, step="fetch", timeout=3600, **kw):
+    if not _showing:
+        return run(cmd, timeout=timeout, **kw)
+    try:
+        fd = os.memfd_create("handtop-apt-download")
+    except (AttributeError, OSError):
+        show_step(step)
+        return run(cmd, timeout=timeout, **kw)
+    try:
+        return run(cmd, timeout=timeout, progress=DownloadProgress(fd, step), **kw)
+    finally:
         try:
             os.close(fd)
         except OSError:
@@ -1608,12 +1682,14 @@ def fetch_plan(inst, opts, held, what=("dist-upgrade",)):
             os.unlink(f)
     download_archives(["apt-get", "-q", "-y", "--no-remove", "-o", "Dir::Cache::archives=" + CACHE] + opts
                       + ["--download-only"] + list(what))
+    show_step("verify")
     verify_files(pkgs, CACHE)
     return pkgs, total
 
 
 def cmd_download():
-    with lock():
+    with lock(), shown_steps(), contextlib.ExitStack() as stack:
+        show_step("plan")
         refuse_if_migration_kept()
         if our_marker():
             raise Fail("an update is scheduled: cancel it first")
@@ -1622,6 +1698,7 @@ def cmd_download():
             raise Fail("check for updates first")
         require_clean_dpkg()
         freeze_lists()
+        stack.enter_context(frozen_cache())
         inst, held, bad = plan_transaction(frozen=True)
         if not inst:
             out({"ok": True, "nothing": True, "new_image_needed": bad})
@@ -1636,6 +1713,7 @@ def cmd_download():
                 "auto": sorted(p["name"] for p in pkgs if p["name"] in autos or not p["old"])}
         rmtree(NEXT)
         if any(is_handtop(p["name"]) or p["name"] in FFMPEG_FAMILY + FFMPEG_DEV for p in pkgs):
+            show_step("keep")
             # Plain apt options: the pins of a Debian-only plan must not stop this download.
             manifest = stage_previous(plan["id"], apt_opts(True), need_mb=2 * total)
             mb, inodes = free_space(STATE)
@@ -1643,6 +1721,7 @@ def cmd_download():
                 rmtree(NEXT)
                 raise Fail("not enough free space to install and keep the current release for going back "
                            "(%d MB free)" % mb)
+            show_step("trial")
             reason = trial_rollback(plan, manifest)
             plan["rollback"] = {"needed": True, "possible": reason is None, "reason": reason,
                                 "no_predecessor": False}
@@ -2600,7 +2679,7 @@ def forget_plan():
     remove_marker()
     for p in (PLAN, SCHEDULE, CHANGED):
         unlink(p)
-    for d in (CACHE, LISTS, PREFS, NEXT):
+    for d in (CACHE, LISTS, FROZEN_CACHE, PREFS, NEXT):
         rmtree(d)
 
 
@@ -3052,7 +3131,7 @@ def _cleanup(c):
         for f in (CHANGED, LATER_EDITS):
             if (read_json(f) or {}).get("plan") in (None, c.get("plan")):
                 unlink(f)
-        for d in (LISTS, PREFS, NEXT) + ((CACHE,) if c.get("ok") else ()):
+        for d in (LISTS, FROZEN_CACHE, PREFS, NEXT) + ((CACHE,) if c.get("ok") else ()):
             rmtree(d)
     fsync_dir(STATE)
     unlink(CLEANUP)
@@ -3168,7 +3247,7 @@ def cmd_apply():
                 "Going back to the previous Handtop release" if plan["kind"] == "recovery"
                 else "Moving Handtop %s onto packages (%d to install)" % (plan["from"]["release"], len(plan["packages"]))
                 if plan["kind"] == "migrate"
-                else "Installing %d updates" % len(plan["packages"]), attempts + 1, MAX_ATTEMPTS))
+                else "Installing %d update%s" % (len(plan["packages"]), "" if len(plan["packages"]) == 1 else "s"), attempts + 1, MAX_ATTEMPTS))
             if plan["kind"] in ("update", "migrate"):
                 console("Checking the installation plan.")
             log("attempt %d of %d" % (attempts + 1, MAX_ATTEMPTS))

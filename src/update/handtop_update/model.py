@@ -24,6 +24,38 @@ def mb(x):
     return "%.1f MB" % x if x < 100 else "%d MB" % round(x)
 
 
+def count(n, what):
+    """count(1, "update") -> "1 update", count(3, "update") -> "3 updates"."""
+    return "%d %s%s" % (n, what, "" if n == 1 else "s")
+
+
+# The worker's steps (show_step in handtop-update) while it checks or downloads.
+STEPS = {
+    "lists": "Getting the latest package lists…",
+    "plan": "Working out what's new…",
+    "verify": "Checking the downloaded files…",
+    "keep": "Keeping the current release, so that you can go back…",
+    "trial": "Checking that you can go back…",
+}
+
+
+def download_text(progress, got, total, fetched=False):
+    """(text, fraction) for the download page. A fraction, so a bar, only while files are being
+    fetched. progress: worker.progress(), or None. fetched: files were being fetched before (a
+    worker from before the steps only reports that, and then nothing)."""
+    step, percent = progress or (None, None)
+    if step == "fetch":
+        if percent is not None:
+            return "Downloading… %d %%" % percent, percent / 100
+        return "Downloading… %s of %s" % (mb(got), mb(total)), min(1.0, got / total) if total else 0.0
+    if step == "keep" and percent is not None:
+        return "Downloading the current release, so that you can go back… %d %%" % percent, percent / 100
+    if step in STEPS and step != "plan":
+        return STEPS[step], None
+    return ("Checking the files and keeping the current release for going back…" if fetched
+            else "Preparing the download…"), None
+
+
 def coverage_message(coverage):
     """Fixed labels only. Older helpers return package results without coverage evidence."""
     if not coverage:

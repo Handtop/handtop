@@ -67,6 +67,36 @@ can also appear as unpacked in the audit. An unrelated error, failed probe or ti
 original error. The worker never runs the suggested repairs. Scheduling uses the saved plan and
 the maintenance boot keeps its own checks and retry rules.
 
+### Steps the app shows
+
+While `check` and `download` run, `/run/handtop-update/download.json` says what they are doing: `{"step", "time"}`,
+and `"percent"` once files are being fetched (apt's `dlstatus` records). It is written by root, replaced
+atomically and gone when the command ends. It never decides an outcome: when it can't be written, the
+app shows a general line.
+
+| Step | Command | What happens |
+|---|---|---|
+| `lists` | check | `apt-get update` |
+| `plan` | both | works out the upgrade; before a download also the archive list and free space |
+| `fetch` | download | fetches the update's archives |
+| `verify` | download | hashes them |
+| `keep` | download | fetches the installed release into `previous.next/` |
+| `trial` | download | checks that going back would work |
+
+### What takes the time
+
+Measured on an RG35XX H (DDR4), 2026-12-31, with two Debian updates waiting:
+
+- Reading all package lists (about 100 MB, mostly Debian's) takes apt 4–5 s, and it keeps the result in a cache file.
+  `check` asks for holds only after the refresh, which has just written that file; before, they cost 3–12 s.
+  `download` works on its frozen lists, so it has its own cache file, `lists-cache/`, for as long as it runs. apt checks
+  it against the lists and dpkg's status every time and rebuilds it when anything differs or it is damaged.
+- Working out an upgrade takes apt 7–9 s each time, cache or not. `check` does it once: the download size
+  comes from the package indexes. `download` does it three times (plan, archive list, fetching), because
+  apt's own answers decide what is installed.
+- `check`: 35 → 20 s. `download` until the first file: about 39 → 29 s.
+- The maintenance boot reads the lists without a cache file, as before.
+
 ## Maintenance boot
 
 systemd sees `/system-update` and boots into `system-update.target`: no session, no input daemon, no

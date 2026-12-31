@@ -41,9 +41,12 @@ The app fills the available desktop space. Every page works with the pointer (st
   when that release needs a new image (only Debian's updates are offered then), Debian's updates as a
   count (**Show** lists name, old → new). **Download (size)**. A server that can't be reached is named
   ("Couldn't reach every update server (Debian security)"), never reported as "no updates".
-- **Downloading:** Update shows APT's estimated percentage, which combines bytes transferred and
-  files completed. If the estimate is unavailable, Update shows the size of finished files in the
-  cache. Then it shows "Checking the files and keeping the current release for going back".
+- **While it works,** checking and downloading show a line for each step ([steps](../services/update.md#steps-the-app-shows)).
+  The bar and the word "Downloading" appear only while files are being fetched: first the update, then,
+  when Handtop changes, the release you have now, so that you can go back. The percentage is APT's estimate, which
+  combines bytes transferred and files completed. If it is unavailable, Update shows the size of
+  finished files in the cache. On an RG35XX H a check takes about 20 s, and about 30 s pass before the
+  first file: APT needs 7 to 9 s each time it works out an upgrade.
 - **Ready to install** shows the Handtop version when the plan includes one, the package count
   and whether going back will be possible. Choose **Restart and
   install** (the desktop comes back), **Install and power off**, **Cancel update**, **Advanced ›**. A
