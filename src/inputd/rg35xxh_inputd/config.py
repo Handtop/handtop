@@ -31,7 +31,8 @@ import re
 import time
 
 from . import device_profile
-from .core import DEFAULT_BINDINGS, DEFAULT_SETTINGS, ONE_STICK_BINDINGS, STICKLESS_BINDINGS
+from .core import (DEFAULT_BINDINGS, DEFAULT_SETTINGS, ONE_STICK_BINDINGS, STICK_ROLES,
+                   STICKLESS_BINDINGS, STICKS)
 
 SYSTEM = "/etc/rg35xxh/input.conf"
 BOOT = "/boot/firmware/rg35xxh-input.conf"
@@ -55,7 +56,12 @@ DPAD_NAMES = ("up", "down", "left", "right")
 COMBO_FIRST = ("a", "b", "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "select", "start", "f")
 COMBO_SECOND = COMBO_FIRST[:-1] + DPAD_NAMES
 BOOL_SETTINGS = ("natural_scroll", "swap_sticks")
-CHOICE_SETTINGS = {"pad_layout": ("position", "label"), "lid_action": ("sleep", "screen_off")}
+CHOICE_SETTINGS = {"pad_layout": ("position", "label"), "lid_action": ("sleep", "screen_off"),
+                   "stick_left": STICK_ROLES, "stick_right": STICK_ROLES}
+# Settings of v0.6.5 and older, still read in every file (_modernize): swap_sticks set both roles,
+# and deadzone alone set both sticks' dead zones.
+SWAPPED, NOT_SWAPPED = ("scroll", "pointer"), ("pointer", "scroll")     # (left, right)
+OLD_LINES = {"stick_left": "swap_sticks", "stick_right": "swap_sticks", "deadzone_right": "deadzone"}
 
 log = logging.getLogger("rg35xxh-inputd")
 
@@ -65,6 +71,7 @@ log = logging.getLogger("rg35xxh-inputd")
 # became NaN; codebase audit 2026-10-30, M04).
 SETTING_RANGES = {
     "deadzone": (0.0, 0.9),
+    "deadzone_right": (0.0, 0.9),
     "pointer_max_speed": (1.0, 5000.0),
     "pointer_curve": (0.5, 5.0),
     "dpad_speed_ratio": (0.0, 5.0),
@@ -132,8 +139,11 @@ def minimal_problems(settings=None, bindings=None):
     b = dict(DEFAULT_BINDINGS)
     b.update(bindings or {})
     out = []
-    has_sticks = device_profile.current().has_sticks
-    stick = has_sticks and s["deadzone"] <= MAX_USABLE_DEADZONE and s["pointer_max_speed"] >= MIN_POINTER_SPEED
+    model = device_profile.current()
+    has_sticks = model.has_sticks
+    stick = s["pointer_max_speed"] >= MIN_POINTER_SPEED and any(
+        s[role] == "pointer" and s[dz] <= MAX_USABLE_DEADZONE
+        for role, dz, *_ in STICKS[:model.sticks if has_sticks else 0])
     dpad = (s["dpad_speed_ratio"] * s["pointer_max_speed"] >= MIN_POINTER_SPEED
             and all(b[d] == "pointer" for d in DPAD_NAMES))
     if not (stick or dpad):
@@ -265,6 +275,26 @@ def _read(path):
     return cp
 
 
+def _modernize(settings):
+    """One file's settings with the old names turned into the current ones. A current name in the
+    same file wins. On a model with fewer than two sticks a swap means nothing and never did, also
+    when the roles that say the same stand next to it (the Controls app writes both)."""
+    if "deadzone" in settings:
+        settings.setdefault("deadzone_right", settings["deadzone"])
+    swap = settings.pop("swap_sticks", None)
+    if swap is None:
+        return settings
+    model = device_profile.current()
+    if (model.sticks if model.has_sticks else 0) < 2:
+        if swap and (settings.get("stick_left"), settings.get("stick_right")) == SWAPPED:
+            del settings["stick_left"], settings["stick_right"]
+        return settings
+    left, right = SWAPPED if swap else NOT_SWAPPED
+    settings.setdefault("stick_left", left)
+    settings.setdefault("stick_right", right)
+    return settings
+
+
 def parse(cp, label="config"):
     """The valid values of one file: (settings, bindings, hardware), each holding only the keys the
     file sets. Bad values are logged and left out, so a lower layer's value (or the default) stays."""
@@ -326,7 +356,7 @@ def parse(cp, label="config"):
                     hardware[k] = cp.getboolean("hardware", k)
                 except ValueError:      # fallback= only covers a missing option, not a bad value
                     log.warning("%s: hardware.%s: not yes/no: %r (ignored)", label, k, cp.get("hardware", k))
-    return settings, bindings, hardware
+    return _modernize(settings), bindings, hardware
 
 
 def trial_expires(cp):
@@ -392,6 +422,7 @@ class Layered:
         self.settings, self.bindings = {}, {}
         self.hardware = {k: False for k in HARDWARE_KEYS}
         self.files = []              # (kind, path) of the layers that were read
+        self.lock_lines = {}         # "settings.x" -> the boot file's line, where its name differs
         self.locked = set()          # "settings.x" / "desktop.a" / "hardware.invert_lx" set by the boot file
         self.trial_expired = False   # a trial file was there but its time has passed (or it has none)
         self.trial_until = None      # trial_clock() time the trial in use ends
@@ -441,6 +472,8 @@ def load_layers(layers=None, now=None, profile=None):
         if kind == "boot":
             out.locked = ({"settings." + k for k in s} | {"desktop." + k for k in b}
                           | {"hardware." + k for k in h})
+            out.lock_lines = {"settings." + k: old for k, old in OLD_LINES.items()
+                              if k in s and not cp.has_option("settings", k)}
     # "first+second = none" removes a combination a lower layer set (a profile can only list what
     # differs from the system layer)
     out.bindings = {k: v for k, v in out.bindings.items() if not ("+" in k and v == "none")}

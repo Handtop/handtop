@@ -266,3 +266,101 @@ def test_window_ids_prefer_startup_wm_class(monkeypatch, tmp_path):
     monkeypatch.setattr(A, "APP_DIRS", [str(apps)])
     assert A.window_ids() == [("thunar", "File Manager"), ("GameWin", "Game")]
     assert A.apps() == [("thunar", "File Manager"), ("game", "Game")]
+
+
+# ------------------------------------------------------------------ profiles written by v0.6.5
+OLD = "# Handtop controls profile (Controls app)\n[settings]\n"
+
+
+def _roles(v):
+    return v.settings["stick_left"], v.settings["stick_right"]
+
+
+def _profile(text, name="default"):
+    Path(config.profile_path(name)).parent.mkdir(parents=True, exist_ok=True)
+    Path(config.profile_path(name)).write_text(text)
+
+
+@pytest.mark.parametrize("system", ["now", "v0.6.5"])     # an edited system file stays the old one
+def test_a_swapped_profile_stays_swapped(dirs, system):
+    if system == "v0.6.5":
+        Path(config.SYSTEM).write_text((Path(HERE) / "fixtures" / "input-v0.6.5.conf").read_text())
+    _profile(OLD + "deadzone = 0.2\nswap_sticks = yes\n")
+    before = Path(config.profile_path("default")).read_text()
+    v, cfg = store.effective()
+    assert _roles(v) == ("scroll", "pointer")
+    assert v.settings["deadzone"] == v.settings["deadzone_right"] == 0.2
+    assert Path(config.profile_path("default")).read_text() == before      # reading changes nothing
+    v.settings["scroll_speed"] = 12.0                                      # any change saves it anew
+    store.write_profile("default", v)
+    text = Path(config.profile_path("default")).read_text()
+    assert "swap_sticks = yes" in text and "deadzone = 0.2" in text and "deadzone_right" not in text
+    assert _roles(store.effective()[0]) == ("scroll", "pointer")
+    v.settings.update(stick_left="pointer", stick_right="scroll")
+    store.write_profile("default", v)
+    assert "stick" not in Path(config.profile_path("default")).read_text()
+    assert _roles(store.effective()[0]) == ("pointer", "scroll")
+
+
+@pytest.mark.parametrize("left,right,dz_left,dz_right", [
+    ("pointer", "scroll", 0.12, 0.12), ("scroll", "pointer", 0.12, 0.3), ("wasd", "pointer", 0.3, 0.12),
+    ("off", "scroll", 0.3, 0.3), ("pointer", "pointer", 0.25, 0.2), ("actions", "arrows", 0.12, 0.12),
+])
+@pytest.mark.parametrize("system", ["", "[settings]\nswap_sticks = yes\ndeadzone = 0.3\n",
+                                    "[settings]\nstick_left = off\ndeadzone_right = 0.25\n"])
+def test_roles_and_dead_zones_read_back_as_saved(left, right, dz_left, dz_right, system):
+    if system:
+        Path(config.SYSTEM).write_text(system)
+    v = store.system_values()
+    v.settings.update(stick_left=left, stick_right=right, deadzone=dz_left, deadzone_right=dz_right)
+    v.bindings["ls_up"] = "copy"
+    store.write_profile("default", v)
+    assert dict(store.profile_values("default").settings) == dict(v.settings)
+    assert store.profile_values("default").bindings["ls_up"] == "copy"
+    store.start_trial(v)
+    assert config.load_layers().settings["stick_left"] == left
+    assert config.load_layers().settings["deadzone_right"] == dz_right
+
+
+def test_boot_file_swap_locks_both_roles_and_stays_out_of_the_profile():
+    _profile(OLD + "stick_left = wasd\n")
+    Path(config.BOOT).write_text("[settings]\nswap_sticks = yes\n")
+    v, cfg = store.effective()
+    assert _roles(v) == ("scroll", "pointer")
+    assert {"settings.stick_left", "settings.stick_right"} <= cfg.locked
+    assert cfg.lock_lines["settings.stick_right"] == "swap_sticks"
+    v.settings["scroll_speed"] = 5.0
+    store.write_profile("default", v)
+    text = Path(config.profile_path("default")).read_text()
+    assert "stick_left = wasd" in text and "swap_sticks" not in text
+
+
+def test_an_old_export_imports_swapped(tmp_path):
+    f = tmp_path / "old.conf"
+    f.write_text("[settings]\nswap_sticks = yes\n[desktop]\ny = copy\n")
+    store.import_profile(str(f), "Old")
+    assert _roles(store.profile_values("Old")) == ("scroll", "pointer")
+
+
+def test_swap_button_trades_jobs_and_own_actions_but_not_dead_zones():
+    from handtop_controls import actions
+    v = store.system_values()
+    v.settings.update(stick_right="actions", deadzone_right=0.3)
+    v.bindings["rs_up"] = "copy"
+    s = actions.swap_sticks(v)
+    assert _roles(s) == ("actions", "pointer") and s.bindings["ls_up"] == "copy" and s.bindings["rs_up"] == "none"
+    assert s.settings["deadzone_right"] == 0.3
+    assert list(actions.swap_sticks(s).items()) == list(v.items())
+    assert store.needs_trial("settings", "stick_left") and store.needs_trial("settings", "deadzone_right")
+
+
+def test_scroll_hint_follows_the_roles():
+    from handtop_controls import actions
+    v = store.system_values()
+    hint = actions.scroll_hint
+    assert "right stick" in hint(v, 2)
+    assert "left stick" in hint(actions.swap_sticks(v), 2)
+    v.settings["stick_right"] = "pointer"
+    assert "no stick" in hint(v, 2)
+    v.bindings["y"] = "scroll_modifier"
+    assert hint(v, 1).startswith("hold Y and use the stick") and "D-pad" in hint(v, 0)

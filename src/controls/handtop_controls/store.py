@@ -22,7 +22,8 @@ from rg35xxh_inputd.core import DEFAULT_BINDINGS, DEFAULT_SETTINGS  # noqa: E402
 
 TRIAL_SECONDS = 15
 # Settings that move the pointer: a change goes through the trial, like every button and [hardware].
-NAV_SETTINGS = ("pointer_max_speed", "pointer_curve", "dpad_speed_ratio", "deadzone", "swap_sticks")
+NAV_SETTINGS = ("pointer_max_speed", "pointer_curve", "dpad_speed_ratio", "deadzone", "deadzone_right",
+                "stick_left", "stick_right")
 DEFAULT_HARDWARE = {k: False for k in config.HARDWARE_KEYS}
 
 
@@ -147,6 +148,21 @@ def _fmt(v):
     return str(v)
 
 
+def _stick_lines(keys, settings):
+    """The lines a file needs so that it reads back the same, and so that v0.6.5 still understands
+    what it can after going back to it: in a file, deadzone alone means both sticks, and swap_sticks
+    is the old name for the two usual roles the other way round."""
+    if "deadzone" in keys:
+        if settings["deadzone_right"] != settings["deadzone"]:
+            keys["deadzone_right"] = settings["deadzone_right"]
+        else:
+            keys.pop("deadzone_right", None)
+    roles = (settings["stick_left"], settings["stick_right"])
+    if ("stick_left" in keys or "stick_right" in keys) and roles in (config.SWAPPED, config.NOT_SWAPPED):
+        keys["swap_sticks"] = roles == config.SWAPPED
+    return keys
+
+
 def to_ini(values, base=None, extra=None):
     """INI text with every key whose value differs from base (both Values; None: every key).
     extra: leading sections."""
@@ -158,8 +174,10 @@ def to_ini(values, base=None, extra=None):
                 out.write(f"{k} = {_fmt(v)}\n")
             out.write("\n")
     for sec in ("settings", "desktop", "hardware"):
-        lines = [f"{k} = {_fmt(v)}" for s, k, v in values.items()
-                 if s == sec and (base is None or v != base.get(s, k))]
+        keys = {k: v for s, k, v in values.items() if s == sec and (base is None or v != base.get(s, k))}
+        if sec == "settings" and base is not None:
+            keys = _stick_lines(keys, values.settings)
+        lines = [f"{k} = {_fmt(v)}" for k, v in keys.items()]
         if sec == "desktop" and base is not None:     # a lower layer's combination taken out
             lines += [f"{k} = none" for k in base.bindings if "+" in k and k not in values.bindings]
         if lines:

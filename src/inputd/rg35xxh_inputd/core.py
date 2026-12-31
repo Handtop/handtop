@@ -30,7 +30,8 @@ BUTTONS = ("a", "b", "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "select", "st
 DPAD = ("up", "down", "left", "right")
 
 DEFAULT_SETTINGS = {
-    "deadzone": 0.12,              # fraction of stick travel ignored (drift)
+    "deadzone": 0.12,              # fraction of stick travel ignored (drift): the left stick
+    "deadzone_right": 0.12,        # ... the right one (a file that sets only deadzone means both)
     "pointer_max_speed": 450.0,    # px/s at full tilt
     "pointer_curve": 2.0,          # 1 = linear, 2 = slow near centre, fast at the edge
     "dpad_speed_ratio": 0.5,       # D-pad pointer speed as a fraction of pointer_max_speed
@@ -49,7 +50,8 @@ DEFAULT_SETTINGS = {
     "vol_repeat_delay": 0.40,      # hold Vol (or F+Vol): repeat after this
     "vol_repeat_interval": 0.12,
     "natural_scroll": False,       # True: content follows the stick (scroll directions reversed)
-    "swap_sticks": False,          # True: right stick = pointer, left stick = scroll (desktop mode)
+    "stick_left": "pointer",       # what each stick does in desktop mode: STICK_ROLES
+    "stick_right": "scroll",
     "pad_layout": "position",      # gamepad mode: "position" (bottom = Xbox A) or "label" (A = A)
     "lid_action": "sleep",         # on models with a lid: "sleep" or "screen_off"
 }
@@ -75,12 +77,27 @@ DEFAULT_BINDINGS = {
     "vol_up": "volume_up", "vol_down": "volume_down",
     "f": "none",                   # a tap of F; F + Vol stays brightness
     "power": "power_menu",         # a tap of Power
+    # Each stick pushed one way, for a stick whose role is "actions".
+    "ls_up": "none", "ls_down": "none", "ls_left": "none", "ls_right": "none",
+    "rs_up": "none", "rs_down": "none", "rs_left": "none", "rs_right": "none",
 }
+# What a stick does in desktop mode. In "arrows", "wasd" and "actions" each direction is a button of
+# its own (ls_up ... rs_right): held while the stick is pushed that way, two of them on a diagonal.
+STICK_ROLES = ("pointer", "scroll", "arrows", "wasd", "actions", "off")
+STICK_KEYS = {"arrows": {"up": "KEY_UP", "down": "KEY_DOWN", "left": "KEY_LEFT", "right": "KEY_RIGHT"},
+              "wasd": {"up": "KEY_W", "down": "KEY_S", "left": "KEY_A", "right": "KEY_D"}}
+# role setting, dead zone setting, axes, prefix of its directions
+STICKS = (("stick_left", "deadzone", "lx", "ly", "ls_"), ("stick_right", "deadzone_right", "rx", "ry", "rs_"))
+STICK_DIRS = tuple(prefix + d for *_, prefix in STICKS for d in DPAD)
+# A direction is pressed beyond DIR_ON of the travel (or just outside a larger dead zone) and let go
+# DIR_GAP below that; it covers a bit more than 45 degrees once pressed, so it doesn't flutter.
+DIR_ON, DIR_GAP = 0.4, 0.1
+DIR_SIN_ON, DIR_SIN_OFF = 0.3827, 0.30       # sin(22.5 degrees), and a little less
 STICKLESS_BINDINGS = {"y": "scroll_modifier", "l3": "none", "r3": "none"}
-# One stick (the left one, the pointer): no scroll stick, so holding Y makes the stick (and the
+# One stick (the left one; the pointer by default): no scroll stick, so holding Y makes the stick (and the
 # D-pad) scroll; R3 doesn't exist. L3 keeps copy (it works if the stick clicks).
 ONE_STICK_BINDINGS = {"y": "scroll_modifier", "r3": "none"}
-BINDABLE = BUTTONS + DPAD + ("vol_up", "vol_down", "power")
+BINDABLE = BUTTONS + DPAD + ("vol_up", "vol_down", "power") + STICK_DIRS
 LEVEL_CMDS = ("volume_up", "volume_down", "brightness_up", "brightness_down")   # repeat while held
 
 # Gamepad mode: by position, Xbox 360 (xpad) conventions.
@@ -134,6 +151,7 @@ class Core:
         self.level_bound = set()    # Vol held under a binding other than volume / brightness
         self.dpad_bound = set()     # D-pad directions held under a binding other than the pointer
         self.scroll_modifiers = set()  # buttons currently holding scroll_modifier
+        self.stick_wait = set()     # sticks (prefixes) whose directions wait until it was let go once
         self.combo_wait = set()     # first buttons of combinations, held, own action not run yet
         self.combo_used = set()     # ... that started a combination (no own action on release)
         self.combo_active = {}      # second button -> the combination action it is holding
@@ -154,10 +172,21 @@ class Core:
         self.s.update(settings or {})
         if "dpad_speed" in self.s and "dpad_speed_ratio" not in (settings or {}):   # older configs: px/s
             self.s["dpad_speed_ratio"] = self.s["dpad_speed"] / max(1.0, self.s["pointer_max_speed"])
-        self.bind = dict(DEFAULT_BINDINGS)
-        self.bind.update(bindings or {})
+        self.bind = self._resolve(settings, bindings)
         # combinations: bindings named "first+second"; first buttons wait for their release
         self.combo_first = {k.split("+")[0] for k in self.bind if "+" in k}
+
+    @staticmethod
+    def _resolve(settings, bindings):
+        """Every binding, with the stick directions as the sticks' roles make them."""
+        s = {**DEFAULT_SETTINGS, **(settings or {})}
+        bind = {**DEFAULT_BINDINGS, **(bindings or {})}
+        for role_key, _, _, _, prefix in STICKS:
+            role = s[role_key]
+            if role != "actions":
+                keys = STICK_KEYS.get(role, {})
+                bind.update({prefix + d: "key:" + keys[d] if keys else "none" for d in DPAD})
+        return bind
 
     def reconfigure(self, settings=None, bindings=None):
         """New settings and bindings while running (the Controls app, a changed config file).
@@ -170,8 +199,7 @@ class Core:
         elif self.mode == "desktop":
             # Only buttons whose binding changes are let go: a held button must survive an unrelated
             # change (dragging the Controls app's vibration slider holds A while it saves).
-            new = dict(DEFAULT_BINDINGS)
-            new.update(bindings or {})
+            new = self._resolve(settings, bindings)
             rebound = {n for n in self.held if n in BINDABLE and self.bind.get(n) != new.get(n)}
             changed = rebound - {"f", "power"}
             in_combo = set(self.combo_active) | self.combo_wait
@@ -246,6 +274,7 @@ class Core:
         self.level_bound.clear()
         self.dpad_bound.clear()
         self.scroll_modifiers.clear()
+        self._forget_stick_dirs()
         self.swallowed |= set(self.held)     # held since before the test: not part of it
         self.acc = [0.0, 0.0, 0.0, 0.0]
         self.testing = True
@@ -259,6 +288,7 @@ class Core:
             return
         self.testing = False
         self.test_ended = why
+        self._forget_stick_dirs()
         self.swallowed |= set(self.held)
         self.acc = [0.0, 0.0, 0.0, 0.0]
 
@@ -481,26 +511,26 @@ class Core:
                 out.extend(self._enter_desktop())
             return out
 
-        if self.screen_off or dt == 0.0:
+        out += self._stick_directions(t)
+        if self.screen_off or dt == 0.0 or self.mode != "desktop":
             return out
 
-        # The sticks can trade roles. An axes-less joypad only uses the digital D-pad below; a
-        # one-stick joypad (left axes only) always points with it, whatever swap_sticks says.
+        # What each stick does is its role. An axes-less joypad only uses the digital D-pad below.
         vx = vy = sx = sy = 0.0
         scroll_speed = self.s["scroll_speed"] * 120.0
-        if self.axes:
-            swap = self.s["swap_sticks"] and "rx" in self.axes
-            px, py, sx_, sy_ = ("rx", "ry", "lx", "ly") if swap else ("lx", "ly", "rx", "ry")
-            vx, vy = self._stick_velocity(self.axes.get(px, 0.0), self.axes.get(py, 0.0),
-                                          self.s["pointer_max_speed"], self._power_curve)
-            sx, sy = self._stick_velocity(self.axes.get(sx_, 0.0), self.axes.get(sy_, 0.0),
-                                          scroll_speed, self._log_curve)
-            if self.scroll_modifiers:
-                # The scroll button held (Y on one-stick models): the pointer stick scrolls instead,
-                # with the scroll stick's curve; the pointer stays where it is.
-                ssx, ssy = self._stick_velocity(self.axes.get(px, 0.0), self.axes.get(py, 0.0),
-                                                scroll_speed, self._log_curve)
-                sx, sy, vx, vy = sx + ssx, sy + ssy, 0.0, 0.0
+        for role_key, dz_key, ax, ay, _ in STICKS:
+            role = self.s[role_key]
+            if ax not in self.axes or role not in ("pointer", "scroll"):
+                continue
+            x, y, dz = self.axes[ax], self.axes.get(ay, 0.0), self.s[dz_key]
+            if role == "scroll" or self.scroll_modifiers:
+                # The scroll button held (Y on one-stick models): a pointer stick scrolls instead,
+                # with the scroll curve; the pointer stays where it is.
+                a, b = self._stick_velocity(x, y, dz, scroll_speed, self._log_curve)
+                sx, sy = sx + a, sy + b
+            else:
+                a, b = self._stick_velocity(x, y, dz, self.s["pointer_max_speed"], self._power_curve)
+                vx, vy = vx + a, vy + b
         if not self.osk_visible:
             dx, dy = 0, 0
             for d in DPAD:
@@ -552,9 +582,44 @@ class Core:
         return out
 
     # --------------------------------------------------------------- helpers
-    def _stick_velocity(self, x, y, max_speed, curve):
+    def _stick_directions(self, t):
+        """Press and release the directions of sticks whose role is keys or actions."""
+        out = []
+        for role_key, dz_key, ax, ay, prefix in STICKS:
+            if ax not in self.axes:
+                continue
+            want = set()
+            if self.s[role_key] in ("arrows", "wasd", "actions"):
+                x, y = self.axes[ax], self.axes.get(ay, 0.0)
+                r, on = math.hypot(x, y), max(DIR_ON, self.s[dz_key] + DIR_GAP / 2)
+                if self.screen_off:
+                    self.stick_wait.add(prefix)
+                elif r <= on - DIR_GAP:
+                    self.stick_wait.discard(prefix)
+                elif prefix not in self.stick_wait:
+                    for d, v in (("up", -y), ("down", y), ("left", -x), ("right", x)):
+                        was = prefix + d in self.held
+                        if (r > on or was) and v / r > (DIR_SIN_OFF if was else DIR_SIN_ON):
+                            want.add(prefix + d)
+            names = [prefix + d for d in DPAD]
+            for name in [n for n in names if n in self.held and n not in want]:
+                out += self._release(name, t)
+            for name in [n for n in names if n in want and n not in self.held]:
+                out += self._press(name, t)
+                if self.mode != "desktop":           # its action was gamepad mode
+                    return out
+        return out
+
+    def _forget_stick_dirs(self):
+        """The mode changes: no direction stays down, and a stick still pushed has to be let go
+        before it acts again."""
+        for name in STICK_DIRS:
+            self.held.pop(name, None)
+            self.swallowed.discard(name)
+        self.stick_wait.update(prefix for *_, prefix in STICKS)
+
+    def _stick_velocity(self, x, y, dz, max_speed, curve):
         r = math.hypot(x, y)
-        dz = self.s["deadzone"]
         if r <= dz:
             return 0.0, 0.0
         mag = curve(min(1.0, (r - dz) / (1.0 - dz)))
@@ -653,6 +718,7 @@ class Core:
         self.dpad_bound.clear()            # released just now; their release comes in gamepad mode
         self.level_bound.clear()
         self.scroll_modifiers.clear()
+        self._forget_stick_dirs()
         self.mode = "gamepad"
         self.start_fired = False
         # The Start press that triggered the switch must not reach the pad.

@@ -1679,7 +1679,7 @@ class Daemon:
         temporary file and renamed, so the app never reads half a line."""
         c = self.core
         data = {k: round(c.axes.get(k, 0.0), 3) for k in PAD_AXES}
-        data.update(deadzone=c.s["deadzone"], mode=c.mode)
+        data.update(deadzone=c.s["deadzone"], deadzone_right=c.s["deadzone_right"], mode=c.mode)
         path = runtime_flag(STICK_FEED)
         try:
             with open(path + ".tmp", "w") as f:

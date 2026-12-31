@@ -7,9 +7,10 @@ on the left.
   Macros         lists of steps, built here or recorded (combos_macros.py)
   Pointer        D-pad pointer speed, the acceleration curve in detail, speed on a monitor, and a
                  test area with targets
-  Sticks         the sticks live (dead zone drawn), dead zone, swap sticks, invert each axis,
-                 Re-center sticks; with one stick (the left one): that stick, no swap (it scrolls
-                 while the scroll button, Y, is held)
+  Sticks         the sticks live (dead zones drawn), what each does (pointer, scroll, keys, an action
+                 for each direction), its dead zone, Swap sticks, invert each axis, Re-center sticks;
+                 with one stick (the left one): that stick, no swap (it scrolls while the scroll
+                 button, Y, is held)
   Scrolling      the scroll curve; the scroll test page
   Timing         hold Start to leave gamepad mode, Power hold / tap times, Volume repeat
   Profiles       use, new, duplicate, rename, delete, export, import; Apps… links apps to a profile
@@ -100,6 +101,14 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
                          + ("  (boot partition file)" if lock else ""))
             self.lock_mark(btn, "desktop", button)
 
+        for role_key, own in getattr(self, "own_actions", {}).items():
+            own.set_visible(self.values.settings[role_key] == "actions")
+        if hasattr(self, "swap_btn"):
+            # Greyed by whichever role the boot file sets.
+            self.lock_mark(self.swap_btn, "settings", next((k for k in self.own_actions if self.is_locked("settings", k)),
+                                                           "stick_left"))
+        if hasattr(self, "stick_view"):
+            self.stick_view.queue_draw()                     # the roles are part of it
         self.adv_profile.set_text("Profile: " + (self.profile_combo.get_active_text() or "Default"))
         self._fill_profile_list()
         self.combos_refresh()
@@ -132,13 +141,17 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         g = self._grid(inner)
         self.more_rows = {}
         for i, (button, name) in enumerate(A.MORE_BUTTONS):
-            g.attach(_lab(name), 0, i, 1, 1)
-            cur = _lab("", hexpand=True)
-            g.attach(cur, 1, i, 1, 1)
-            b = Gtk.Button(label="Change…")
-            b.connect("clicked", lambda _b, bt=button: self.open_action(bt, origin="advanced"))
-            g.attach(b, 2, i, 1, 1)
-            self.more_rows[button] = (cur, b)
+            self._action_row(g, i, button, name)
+
+    def _action_row(self, g, i, button, name):
+        """What button does, and Change… (kept up to date by advanced_refresh())."""
+        g.attach(_lab(name), 0, i, 1, 1)
+        cur = _lab("", hexpand=True)
+        g.attach(cur, 1, i, 1, 1)
+        b = Gtk.Button(label="Change…")
+        b.connect("clicked", lambda *_: self.open_action(button, origin="advanced"))
+        g.attach(b, 2, i, 1, 1)
+        self.more_rows[button] = (cur, b)
 
     def _confirm_more(self, button, warning):
         d = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=Gtk.MessageType.WARNING,
@@ -215,14 +228,36 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         self.stick_view.connect("draw", self._draw_sticks)
         self.stick_data = None
         inner.pack_start(self.stick_view, False, False, 0)
-        dz = self._scale(0, 60, 1, 0, "%", 100)
-        self.dz_scale, self.dz_get = dz[0], dz[1]
-        dz[0].connect("value-changed", lambda *_: self.stick_view.queue_draw())   # the ring follows the slider
         two = self.sticks >= 2
-        rows = [("settings", "deadzone", "Dead zone", dz)]
+        self.dz_get, self.own_actions = {}, {}
+        size = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for role_key, dz_key, prefix, name in (("stick_left", "deadzone", "ls_", "Left stick" if two else "Stick"),
+                                               ("stick_right", "deadzone_right", "rs_", "Right stick"))[:self.sticks]:
+            # One box per stick: its job, right below it the actions of "Own actions", its dead zone.
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            card.get_style_context().add_class("rg-card")
+            inner.pack_start(card, False, False, 0)
+            card.pack_start(_lab(f"<b>{name}</b>", markup=True), False, False, 0)
+            job = self._rows(card, [("settings", role_key, "Job", self._list(A.ROLES))])
+            own = self._grid(card)
+            own.get_style_context().add_class("rg-sub")
+            for row, d in enumerate(("up", "down", "left", "right")):
+                self._action_row(own, row, prefix + d, f"Push {d}")
+            own.show_all()
+            own.set_no_show_all(True)                         # shown by advanced_refresh()
+            self.own_actions[role_key] = own
+            dz = self._scale(0, 60, 1, 0, "%", 100)
+            self.dz_get[role_key] = dz[1]
+            dz[0].connect("value-changed", lambda *_: self.stick_view.queue_draw())   # the ring follows the slider
+            zone = self._rows(card, [("settings", dz_key, "Dead zone", dz)])
+            for g in (job, zone):
+                size.add_widget(g.get_child_at(0, 0))
+            self.ctl_names[("settings", role_key)] = f"{name}: job"
+            self.ctl_names[("settings", dz_key)] = f"{name}: dead zone"
         if two:
-            rows.append(("settings", "swap_sticks", "Swap sticks", self._switch()))
-        self._rows(inner, rows)
+            self.swap_btn = Gtk.Button(label="Swap sticks", halign=Gtk.Align.START)
+            self.swap_btn.connect("clicked", lambda *_: self._swap_sticks())
+            inner.pack_start(self.swap_btn, False, False, 0)
         g = self._grid(inner)
         g.attach(_lab("Invert"), 0, 0, 1, 1)
         axes = ((("invert_lx", "Left X"), ("invert_ly", "Left Y"), ("invert_rx", "Right X"), ("invert_ry", "Right Y"))
@@ -239,9 +274,14 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         rc.connect("clicked", lambda *_: subprocess.Popen(["rg35xxh-recenter-sticks"]))
         inner.pack_start(rc, False, False, 0)
         shows = "The circles show each stick" if two else "The circle shows the stick"
-        inner.pack_start(_lab(f"{shows} as the pointer sees it. Inside the hatched "
-                              "dead zone nothing moves (the dot turns grey); it follows the slider as you "
-                              "drag. Changes here run 15 s on trial.", dim=True), False, False, 0)
+        inner.pack_start(_lab(f"{shows} live. Inside the hatched dead zone it does nothing (the dot turns grey); "
+                              "the zone follows the slider as you drag. What a stick does is for desktop mode: "
+                              "games get plain sticks. Changes here run 15 s on trial.", dim=True), False, False, 0)
+
+    def _swap_sticks(self):
+        new = A.swap_sticks(self.values)
+        if not self.busy and list(new.items()) != list(self.values.items()):
+            self.trial(new)
 
     def _sticks_watch(self):
         """While the Sticks section is on screen, ask the input daemon for the stick feed (it stops
@@ -282,9 +322,12 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
         acc = self._lit()
         d = self.stick_data
         R = min(a.height / 2 - 14, a.width / 4 - 14)
-        dz = self.dz_get()                       # the slider's value, also while dragging it
-        sides = (("Left", "lx", "ly"), ("Right", "rx", "ry")) if self.sticks >= 2 else (("Stick", "lx", "ly"),)
-        for i, (side, kx, ky) in enumerate(sides):
+        sides = (("stick_left", "lx", "ly"), ("stick_right", "rx", "ry"))[:self.sticks]
+        for i, (role_key, kx, ky) in enumerate(sides):
+            dz = self.dz_get[role_key]()         # the slider's value, also while dragging it
+            side = dict(A.ROLES)[self.values.settings[role_key]]
+            if len(sides) == 2:
+                side = ("Left: " if i == 0 else "Right: ") + side
             cx = a.width * (0.25 + 0.5 * i) if len(sides) == 2 else a.width / 2
             cy = a.height / 2 - 4
             cr.new_path()                          # (text leaves a current point behind)
@@ -313,7 +356,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin):
             cr.set_dash([])
             cr.set_font_size(11)
             cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.8)
-            cr.move_to(cx - 14, a.height - 2)
+            cr.move_to(cx - cr.text_extents(side).width / 2, a.height - 2)
             cr.show_text(side)
             if d:
                 x, y = d.get(kx, 0.0), d.get(ky, 0.0)

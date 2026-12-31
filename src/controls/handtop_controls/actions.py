@@ -29,7 +29,12 @@ BUTTONS = [("a", "A"), ("b", "B"), ("x", "X"), ("y", "Y"), ("l1", "L1"), ("l2", 
 # Advanced: what used to be fixed (desktop mode only), with the warning shown before a change.
 MORE_BUTTONS = [("up", "D-pad up"), ("down", "D-pad down"), ("left", "D-pad left"), ("right", "D-pad right"),
                 ("vol_up", "Volume +"), ("vol_down", "Volume -"), ("f", "F (tap)"), ("power", "Power (tap)")]
-BUTTON_NAMES = dict(BUTTONS + MORE_BUTTONS)
+# What a stick does in desktop mode, and its directions as buttons (role "actions").
+ROLES = [("pointer", "Pointer"), ("scroll", "Scroll"), ("arrows", "Arrow keys"), ("wasd", "W A S D"),
+         ("actions", "Own actions"), ("off", "Nothing")]
+STICK_DIRS = [(prefix + d, f"{stick} stick {d}") for prefix, stick in (("ls_", "Left"), ("rs_", "Right"))
+              for d in ("up", "down", "left", "right")]
+BUTTON_NAMES = dict(BUTTONS + MORE_BUTTONS + STICK_DIRS)
 LEVELS = [("volume_up", "Volume up"), ("volume_down", "Volume down"),
           ("brightness_up", "Brightness up"), ("brightness_down", "Brightness down")]
 _NAMES.update(LEVELS)
@@ -120,9 +125,34 @@ def available(button, sticks):
 
 
 def button_actions(button, sticks):
-    # Without a scroll stick (0 or 1 stick) the scroll action needs to be reachable before
+    # Without a stick of its own for it (0 or 1 stick) the scroll action needs to be reachable before
     # scrolling when it is unbound.
     return extras(button) + ([] if int(sticks) >= 2 else [SCROLL_MODIFIER]) + SIMPLE
+
+
+def scroll_hint(values, sticks):
+    """How to scroll with these controls, for the scroll test page."""
+    s, b = values.settings, values.bindings
+    roles = [s["stick_left"], s["stick_right"]][:int(sticks)]
+    if "scroll" in roles:
+        stick = "the stick" if int(sticks) < 2 else "either stick" if roles.count("scroll") == 2 \
+            else "the left stick" if roles[0] == "scroll" else "the right stick"
+        return f"use {stick} over either side"
+    hold = next((name for name in BUTTON_NAMES if b.get(name) == "scroll_modifier"), None)
+    if hold:
+        way = "the stick" if roles == ["pointer"] else "a stick" if "pointer" in roles else "the D-pad"
+        return f"hold {button_name(hold).split(' (')[0]} and use {way} over either side"
+    return "no stick or button scrolls now (Advanced › Sticks)" if roles else \
+        "no button scrolls now: give one Hold to scroll"
+
+
+def swap_sticks(values):
+    """The two sticks trade jobs, own actions included. Dead zones stay: they belong to the stick."""
+    v = values.copy()
+    v.settings["stick_left"], v.settings["stick_right"] = values.settings["stick_right"], values.settings["stick_left"]
+    for d in ("up", "down", "left", "right"):
+        v.bindings["ls_" + d], v.bindings["rs_" + d] = values.bindings["rs_" + d], values.bindings["ls_" + d]
+    return v
 
 
 def describe(action, app_names=None):

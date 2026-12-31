@@ -10,7 +10,7 @@ The window fills the available desktop space. Both tabs work with the pointer an
   - Left / right / middle click, Back / Forward (mouse), Copy, Paste, On-screen keyboard, Gamepad mode, Power menu, Nothing
   - **A key…** (Esc, Enter, arrows, F1–F12, letters, digits …), **Key combination…** (tick Ctrl / Alt / Shift / Super, pick the key), **Open an app…** (the app drawer's apps), **Run a macro…**, **Record macro (start / pause)**
 - **Pointer & more:** pointer speed, acceleration (Off / Normal / Precise), scroll speed (**Try…** opens the scroll test page), natural scrolling, gamepad buttons (by position: bottom = Xbox A, as before / by label: A = A, local gamepad mode only), vibration (buzzes at each value as you set it, also while dragging), Re-center sticks.
-- **Every slider** has a number box with − / + beside it: drag, step, or type a value (X opens the on-screen keyboard). Sliders and number boxes ignore the right stick's scrolling, so scrolling a page can't change a value by accident.
+- **Every slider** has a number box with − / + beside it: drag, step, or type a value (X opens the on-screen keyboard). Sliders, number boxes and lists ignore stick scrolling, so scrolling a page can't change a value by accident.
 - **Scroll test page:** scroll speed and natural scrolling at the top; below, left an article that scrolls up and down only (headings, paragraphs, drawn pictures, a list), right a 2200×2200 px plan (lettered / numbered blocks and pins) that scrolls every way (`scrolltest.py`). Scroll speed applies while its slider is dragged.
 
 The virtual Xbox pad is present while the input daemon runs and stays idle outside local gamepad mode. [Moonlight player order](../services/input-daemon.md#moonlight-player-order)
@@ -19,7 +19,7 @@ The **M** button on the RG35XX SP and RG CubeXX and the round function button be
 
 On models without sticks, the drawing, combination pickers and settings show the available controls. Hold Y by default and use the D-pad to scroll. Pick **Hold to scroll** to move that action to another button. Copy and Paste are still available to bind.
 
-On models with one stick (the RG40XX V), the drawing shows that stick; it moves the pointer, and **while Y is held it scrolls** instead (the D-pad scrolls too, as on models without sticks; **Hold to scroll** moves that to another button). The Buttons drawing offers stick clicks only when the model profile declares them. The RG40XX V has L3 (Copy by default). Advanced → Sticks shows the one stick, without **Swap sticks** and the right-stick axes.
+On models with one stick (the RG40XX V), the drawing shows that stick; it moves the pointer unless you give it another job, and **while Y is held it scrolls** instead (the D-pad scrolls too, as on models without sticks; **Hold to scroll** moves that to another button). The Buttons drawing offers stick clicks only when the model profile declares them. The RG40XX V has L3 (Copy by default). Advanced → Sticks shows the one stick, without **Swap sticks** and the right-stick axes.
 
 On models with a lid, **Pointer & more** has a **Closing the lid** choice. **Sleep** is the default. **Screen off** leaves music, SSH and downloads running. Opening the lid wakes the handheld or turns the screen back on. The lid action is suspended while an External Controller mode is active. Controls saves the choice as `lid_action = sleep` or `lid_action = screen_off` under `[settings]`, using the same profiles and boot-file overrides as other settings.
 
@@ -42,16 +42,33 @@ The header names the profile these settings belong to. Sections on the left:
 | Combinations | first + second button → an action (below) |
 | Macros | step lists, built here or recorded (below) |
 | Pointer | D-pad speed (share of the stick's top speed), acceleration curve in detail (Off / Normal / Precise = 1 / 2 / 3), speed on a monitor (100 % = as far across a big screen as across the handheld's), a test area with ten dots to click |
-| Sticks | the sticks live (the input daemon's stick feed, only while this section is shown): the dead zone drawn hatched with its size, the dot grey while inside it; dead zone, swap sticks (two sticks only), invert each axis, Re-center |
+| Sticks | the sticks live (the input daemon's stick feed, only while this section is shown): the dead zone drawn hatched with its size, the dot grey while inside it; [what each stick does](#what-each-stick-does) and its dead zone, **Swap sticks** (two sticks only), invert each axis, Re-center |
 | Scrolling | scroll curve (higher: a small push already scrolls quickly; 0: even), the scroll test page |
 | Timing | hold Start to leave gamepad mode; Power: hold to shut down and the longest tap (a tap is kept at least 0.5 s shorter than the hold, so the power menu stays reachable); Volume repeat delay and speed |
 | Profiles | Use (on trial, below), **Apps…** (auto-switch, below), New, Duplicate, Rename (the on-screen keyboard comes up for names; links follow), Delete (not the profile in use; its links go too), Export / Import as a `.conf` file. Profiles with linked apps show "· N apps" |
 | Reset | this profile, or everything (the other profiles are deleted once the reset is kept) |
 
+## What each stick does
+
+Advanced → Sticks gives each stick one job for desktop mode, saved in the profile. Gamepad and External Controller modes always get plain sticks.
+
+| Job | The stick |
+|---|---|
+| Pointer | moves the pointer (the left stick's job unless changed) |
+| Scroll | scrolls in any direction (the right stick's) |
+| Arrow keys, W A S D | holds the key while it is pushed that way, two keys on a diagonal |
+| Own actions | does something for each direction, from the same list as the buttons |
+| Nothing | is ignored |
+
+- Both sticks can have the same job. **Swap sticks** trades the two jobs, own actions included.
+- Keys and own actions start at 40 % of the travel, or just outside a larger dead zone. After a mode switch or a dark screen a stick has to be let go once before it acts again.
+- Each stick has its own dead zone. It stays with the stick when the jobs are swapped.
+- **Profiles from v0.6.5 or older** keep working as they were: a profile, export or boot partition file with `swap_sticks = yes` shows as left Scroll, right Pointer, and its one dead zone counts for both sticks. The file changes only when that profile is next saved, and v0.6.5 still understands a swap saved here. The other jobs and the right stick's own dead zone don't exist there: it logs those lines and uses its defaults.
+
 ## Safety: trial, warnings, rescue
 
-- **"Keep these controls?"** with a 15 s countdown after any change to buttons, combinations, how the pointer moves (speed, acceleration, D-pad speed, dead zone, swap sticks, axis inversion), a profile switch or a reset. The change runs as a trial file holding the whole new profile, which replaces the profile while it runs (a combination taken out is gone during the countdown too); without **Keep** it is undone, by the input daemon itself, so it is undone even if the app is gone or the button needed to press Keep was the one mapped away. The countdown runs on the time since boot: setting the clock can't stretch it, and if the handheld sleeps during it the change is undone. If the change can't be written (disk full), the app says so and nothing goes on trial. Tested: A → Nothing, left to run out; Keep saved Y → Ctrl + C.
-- **Minimal controls** (the input daemon's `config.minimal_problems()`): a change that leaves no left click on any button, or a pointer that hardly moves with the stick and the D-pad (all four directions), gets a warning first ("This leaves you without basic controls", Cancel selected), then the countdown.
+- **"Keep these controls?"** with a 15 s countdown after any change to buttons, combinations, how the pointer moves (speed, acceleration, D-pad speed, dead zones, what a stick does, axis inversion), a profile switch or a reset. The change runs as a trial file holding the whole new profile, which replaces the profile while it runs (a combination taken out is gone during the countdown too); without **Keep** it is undone, by the input daemon itself, so it is undone even if the app is gone or the button needed to press Keep was the one mapped away. The countdown runs on the time since boot: setting the clock can't stretch it, and if the handheld sleeps during it the change is undone. If the change can't be written (disk full), the app says so and nothing goes on trial. Tested: A → Nothing, left to run out; Keep saved Y → Ctrl + C.
+- **Minimal controls** (the input daemon's `config.minimal_problems()`): a change that leaves no left click on any button, or a pointer that hardly moves with any stick and the D-pad (all four directions), gets a warning first ("This leaves you without basic controls", Cancel selected), then the countdown.
 - **Boot partition file** (`rg35xxh-input.conf`, editable from Windows): shipped all commented out. A line you uncomment wins over the app; the app shows that setting greyed out and never copies it into the profile (comment the line again and the profile's own value is back). Clicking a greyed-out setting flashes a banner at the top that names it and the line to comment (8 s). **Controls broken?** Uncomment `use_app_settings = no` at the top: everything the app saved is ignored (not deleted) until the `#` is back; the app then shows a rescue-mode banner and edits nothing; clicking anything in it flashes the banner, and the main page scrolls to make room for it.
 - **Vibration preview:** the input daemon re-uploads the mode-change buzz at the new strength (motor idle, desktop mode, at most every 0.3 s) and plays it. Low values are below what the motor can spin up (felt from about 40 %), which the preview makes obvious (deliberately no rescaling).
 

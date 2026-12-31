@@ -39,6 +39,8 @@ CSS = b"""
 .rg-flash { background-color: alpha(@theme_selected_bg_color, 0.6); }
 .rg-dim { opacity: 0.75; }
 .rg-mapping { border: 1px solid alpha(@theme_fg_color, 0.35); border-radius: 4px; padding: 4px 8px; }
+.rg-card { border: 1px solid alpha(@theme_fg_color, 0.35); border-radius: 4px; padding: 6px 8px; }
+.rg-sub { border-left: 3px solid alpha(@theme_fg_color, 0.35); margin-left: 10px; padding-left: 10px; }
 """
 
 
@@ -178,7 +180,8 @@ class App(AdvancedMixin):
             what = A.button_name(key) if sec == "desktop" else self.ctl_names.get((sec, key), key)
 
             self.rescue_text.set_text(
-                f"{what} is locked: the boot partition's rg35xxh-input.conf sets it ({key} = …), and that "
+                f"{what} is locked: the boot partition's rg35xxh-input.conf sets it "
+                f"({self.cfg.lock_lines.get(f'{sec}.{key}', key)} = …), and that "
                 "file wins over this app. Put a # in front of that line to change it here.")
             self.rescue.show()
             if self.banner_hide:
@@ -721,11 +724,13 @@ class App(AdvancedMixin):
         self.ctl.setdefault((sec, key), []).append((widget, get, put))
         self._connect(widget, sec, key, get)
         if isinstance(widget, Gtk.Scale):
-            # the right stick scrolls: over a slider it would move the slider instead of the page
+            # a stick scrolls: over a slider it would move the slider instead of the page
             widget.connect("scroll-event", lambda *_: True)
 
     # ---- scroll test page ------------------------------------------------------------------------
     def open_scroll_test(self, origin):
+        hint = GLib.markup_escape_text(A.scroll_hint(self.values, self.sticks))
+        self.scroll_title.set_markup(f"<b>Try scrolling</b>: {hint}")
         self.scroll_from = origin
         self.stack.set_visible_child_name("scrolltest")
 
@@ -734,10 +739,6 @@ class App(AdvancedMixin):
         that scrolls up / down on the left, a plan that scrolls every way on the right. The pointer
         picks which side scrolls; a change applies while the slider is dragged."""
         box, sw = self._page("scroll_title")
-        hint = ("right stick over either side" if self.sticks >= 2
-                else "hold the scroll button (Y) and use the stick over either side" if self.sticks == 1
-                else "hold the scroll button and use the D-pad over either side")
-        self.scroll_title.set_markup(f"<b>Try scrolling</b>: {hint}")
         g = Gtk.Grid(column_spacing=12, row_spacing=6)
         for i, (key, text, made) in enumerate((("scroll_speed", "Scroll speed", self._scale(1, 30, 0.1, 1)),
                                                ("natural_scroll", "Natural scrolling", self._switch()))):
@@ -772,7 +773,7 @@ class App(AdvancedMixin):
         s = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj, draw_value=False, hexpand=True)
         s.set_digits(digits)
         spin = Gtk.SpinButton(adjustment=adj, digits=digits, numeric=True, width_chars=5)
-        spin.connect("scroll-event", lambda *_: True)     # the right stick must not change it
+        spin.connect("scroll-event", lambda *_: True)     # a scrolling stick must not change it
         box = Gtk.Box(spacing=6)
         box.pack_start(s, True, True, 0)
         box.pack_start(spin, False, False, 0)
@@ -804,6 +805,14 @@ class App(AdvancedMixin):
                 b.set_active(b.value == v)
         return box, get, put
 
+    def _list(self, choices):
+        """A drop-down list: choices = [(value, text)]."""
+        c = Gtk.ComboBoxText()
+        for v, text in choices:
+            c.append(v, text)
+        c.connect("scroll-event", lambda *_: True)        # a scrolling stick must not change it
+        return c, c.get_active_id, c.set_active_id
+
     def _switch(self):
         s = Gtk.Switch(halign=Gtk.Align.START)
         return s, s.get_active, s.set_active
@@ -819,6 +828,8 @@ class App(AdvancedMixin):
             # (setting the shown value fires value-changed too: ignored while filling)
             widget.connect("value-changed", lambda *_: None if self._filling_settings else
                            self._debounce(key, 600, lambda: self._user(sec, key, get(), widget)))
+        elif isinstance(widget, Gtk.ComboBoxText):
+            widget.connect("changed", lambda *_: self._user(sec, key, get(), widget))
         elif isinstance(widget, Gtk.Switch):
             widget.connect("notify::active", lambda *_: self._user(sec, key, get(), widget))
         else:

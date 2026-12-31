@@ -594,26 +594,133 @@ def test_natural_scroll_reverses_both_directions():
     assert v > 0 and h > 0 and nv < 0 and nh < 0
 
 
-def test_swap_sticks_moves_pointer_with_the_right_stick():
-    c = Core({"swap_sticks": True})
+def test_each_stick_does_what_its_role_says():
+    c = Core({"stick_left": "scroll", "stick_right": "pointer"})
     c.axis("rx", 0.8, 0.0)
     out, _ = run_ticks(c, 0.0, 0.2)
-    assert any(a[0] == "rel" and a[1] > 0 for a in out)
-    assert not any(a[0] == "wheel" for a in out)
+    assert any(a[0] == "rel" and a[1] > 0 for a in out) and "wheel" not in kinds(out)
     c.axis("rx", 0.0, 0.3)
     c.axis("ly", -0.8, 0.3)
     out, _ = run_ticks(c, 0.3, 0.2)
-    assert any(a[0] == "wheel" for a in out) and not any(a[0] == "rel" for a in out)
+    assert "wheel" in kinds(out) and "rel" not in kinds(out)
+    c = Core({"stick_left": "off", "stick_right": "off"})
+    c.axis("lx", 1.0, 0.0)
+    c.axis("ry", 1.0, 0.0)
+    out, _ = run_ticks(c, 0.0, 0.3)
+    assert out == []
 
 
-def test_one_stick_points_even_with_swap_sticks():
-    """A one-stick model (left axes only): the stick stays the pointer; swap_sticks is ignored."""
-    for settings in ({}, {"swap_sticks": True}):
-        c = Core(settings, stick_axes=("lx", "ly"))
-        c.axis("lx", 0.8, 0.0)
-        out, _ = run_ticks(c, 0.0, 0.2)
-        assert any(a[0] == "rel" and a[1] > 0 for a in out)
-        assert not any(a[0] == "wheel" for a in out)
+def test_dead_zone_per_stick():
+    c = Core({"deadzone": 0.1, "deadzone_right": 0.5})
+    c.axis("lx", 0.4, 0.0)
+    c.axis("ry", 0.4, 0.0)
+    out, _ = run_ticks(c, 0.0, 0.3)
+    assert "rel" in kinds(out) and "wheel" not in kinds(out)
+    c.axis("ry", 0.8, 0.4)
+    out, _ = run_ticks(c, 0.4, 0.3)
+    assert "wheel" in kinds(out)
+
+
+def _tilt(c, x, y, t, side="l"):
+    c.axis(side + "x", x, t)
+    c.axis(side + "y", y, t)
+    out, _ = run_ticks(c, t, 0.05)
+    return [a for a in out if a[0] in ("key", "mouse", "cmd", "mode")]
+
+
+def test_stick_as_arrow_keys_holds_two_on_a_diagonal():
+    c = Core({"stick_left": "arrows", "stick_right": "wasd"})
+    assert _tilt(c, 0.3, 0.0, 0) == []
+    assert _tilt(c, 0.7, 0.0, 1) == [("key", "KEY_RIGHT", True)]
+    assert _tilt(c, 0.7, 0.2, 2) == []
+    assert _tilt(c, 0.6, -0.6, 3) == [("key", "KEY_UP", True)]
+    assert _tilt(c, 0.0, -0.9, 4) == [("key", "KEY_RIGHT", False)]
+    assert _tilt(c, 0.0, -0.35, 5) == []                 # still inside the gap: no flutter
+    assert _tilt(c, 0.0, 0.0, 6) == [("key", "KEY_UP", False)]
+    assert _tilt(c, -1.0, 1.0, 7, "r") == [("key", "KEY_S", True), ("key", "KEY_A", True)]
+
+
+def test_stick_directions_do_any_button_action_outside_a_large_dead_zone():
+    c = Core({"stick_right": "actions", "deadzone_right": 0.6}, {"rs_up": "click_left", "rs_left": "volume_up"})
+    assert _tilt(c, 0.0, -0.6, 0, "r") == []
+    assert _tilt(c, 0.0, -0.8, 1, "r") == [("mouse", "left", True)]
+    assert _tilt(c, 0.0, 0.0, 2, "r") == [("mouse", "left", False)]
+    assert _tilt(c, -1.0, 0.0, 3, "r") == [("cmd", "volume_up")]
+    # without the role the same bindings do nothing
+    c = Core({}, {"rs_up": "click_left"})
+    assert _tilt(c, 0.0, -1.0, 0, "r") == []
+
+
+def test_stick_keys_are_let_go_when_the_role_changes_and_wait_for_the_centre():
+    c = Core({"stick_left": "wasd"})
+    _tilt(c, 1.0, 0.0, 0)
+    assert c.reconfigure({"stick_left": "pointer"}, {}) == [("key", "KEY_D", False)]
+    assert _tilt(c, 1.0, 0.0, 1) == []
+    assert not c.held and not c.swallowed
+    # a mode switch while tilted: no key stuck, and none pressed on the way back
+    c = Core({"stick_left": "actions"}, {"ls_right": "mode_gamepad", "ls_up": "key:KEY_X"})
+    assert _tilt(c, 1.0, 0.0, 0)[0] == ("mode", "gamepad") and not c.held
+    c.request_desktop()
+    assert _tilt(c, 1.0, 0.0, 1) == [] and c.mode == "desktop"
+    _tilt(c, 0.0, 0.0, 2)
+    assert _tilt(c, 0.0, -1.0, 3) == [("key", "KEY_X", True)]
+    # screen off: let go, and waking the screen with the stick pushed does nothing
+    c.set_screen_off(True)
+    assert _tilt(c, 0.0, -1.0, 4) == [("key", "KEY_X", False)]
+    c.set_screen_off(False)
+    assert _tilt(c, 0.0, -1.0, 5) == []
+    # the button test
+    _tilt(c, 0.0, 0.0, 6)
+    _tilt(c, 0.0, -1.0, 7)
+    assert c.test_start(7.5)[1] == [("key", "KEY_X", False)]
+    assert _tilt(c, 0.0, -1.0, 8) == [] and c.test_state(8)["held"] == []
+    c.test_stop("app")
+    assert _tilt(c, 0.0, -1.0, 9) == []
+
+
+def test_minimal_controls_follow_the_roles():
+    from rg35xxh_inputd import config
+    no_dpad = {"up": "key:KEY_UP"}
+    assert config.minimal_problems({}, no_dpad) == []
+    assert config.minimal_problems({"stick_left": "wasd"}, {}) == []
+    assert config.minimal_problems({"stick_left": "wasd"}, no_dpad)
+    assert config.minimal_problems({"stick_left": "scroll", "stick_right": "pointer"}, no_dpad) == []
+    assert config.minimal_problems({"stick_left": "off", "stick_right": "pointer", "deadzone_right": 0.8}, no_dpad)
+
+
+def test_files_with_the_old_names_mean_the_same():
+    both = ("stick_left", "stick_right")
+    cfg = _layers({"system": "[settings]\nswap_sticks = no\ndeadzone = 0.12\n",
+                   "profile": "[settings]\nswap_sticks = yes\ndeadzone = 0.3\n"})
+    assert [cfg.settings[k] for k in both] == ["scroll", "pointer"] and "swap_sticks" not in cfg.settings
+    assert cfg.settings["deadzone"] == cfg.settings["deadzone_right"] == 0.3
+    # the boot file's old line still decides, and the app can name it
+    cfg = _layers({"profile": "[settings]\nstick_left = wasd\nstick_right = off\ndeadzone_right = 0.4\n",
+                   "boot": "[settings]\nswap_sticks = no\ndeadzone = 0.2\n"})
+    assert [cfg.settings[k] for k in both] == ["pointer", "scroll"] and cfg.settings["deadzone_right"] == 0.2
+    assert cfg.locked == {"settings." + k for k in both + ("deadzone", "deadzone_right")}
+    assert cfg.lock_lines == {"settings.stick_left": "swap_sticks", "settings.stick_right": "swap_sticks",
+                              "settings.deadzone_right": "deadzone"}
+    # a new name in the same file wins over the old one
+    cfg = _layers({"boot": "[settings]\nswap_sticks = yes\nstick_right = off\n"})
+    assert [cfg.settings[k] for k in both] == ["scroll", "off"]
+    assert cfg.lock_lines == {"settings.stick_left": "swap_sticks"}
+    cfg = _layers({"profile": "[settings]\nstick_left = sideways\nswap_sticks = maybe\n"})
+    assert cfg.settings == {}
+
+
+def test_a_swap_means_nothing_on_fewer_than_two_sticks():
+    from rg35xxh_inputd import config
+    real = config.device_profile.current
+    one = real()._replace(has_sticks=True, sticks=1)
+    config.device_profile.current = lambda: one
+    try:
+        for text in ("swap_sticks = yes", "swap_sticks = yes\nstick_left = scroll\nstick_right = pointer"):
+            assert "stick_left" not in _layers({"profile": f"[settings]\n{text}\n"}).settings
+        assert _layers({"profile": "[settings]\nstick_left = scroll\n"}).settings["stick_left"] == "scroll"
+        assert config.minimal_problems({"stick_left": "scroll", "stick_right": "pointer"}, {"up": "none"})
+    finally:
+        config.device_profile.current = real
 
 
 def test_one_stick_scrolls_while_the_scroll_button_is_held():

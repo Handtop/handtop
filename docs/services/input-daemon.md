@@ -13,8 +13,8 @@ The table shows the defaults. Every button can be remapped in the Controls app; 
 | Control | Desktop mode | Gamepad mode |
 |---|---|---|
 | D-pad | Mouse pointer. Hold the scroll modifier to scroll. With on-screen keyboard open, move between keys | Passed through |
-| Left stick | Mouse pointer, any direction, speed follows tilt | Left stick |
-| Right stick | Scroll in any direction (vertical + horizontal). Models with one stick (the RG40XX V) have only the left one: it is the pointer, scrolls while the scroll modifier (Y) is held, and the right axes are never read | Right stick |
+| Left stick | Mouse pointer, any direction, speed follows tilt ([other jobs](#stick-roles)) | Left stick |
+| Right stick | Scroll in any direction (vertical + horizontal; [other jobs](#stick-roles)). Models with one stick (the RG40XX V) have only the left one: it is the pointer, scrolls while the scroll modifier (Y) is held, and the right axes are never read | Right stick |
 | A | Left click (hold = drag). With keyboard open: type selected key (typing follows whichever button is bound to `click_left`) | Passed through |
 | B | Right click | Passed through |
 | X | Show/hide on-screen keyboard | Passed through |
@@ -40,9 +40,9 @@ The table shows the defaults. Every button can be remapped in the Controls app; 
 
 ## Behaviour notes
 
-- **Left stick:** dead zone against drift; power curve — slow/precise on small tilt, fast at the edge. Max 450 px/s (halved from 900 after device testing).
-- **Right stick:** logarithmic curve (`log(1+9x)/log(10)`) — a small push already scrolls at a useful rate, levelling off at 8.4 notches/s at full tilt (0.7× of the original 12 after device testing).
-- **D-pad pointer:** digital, half of the left stick's top speed (`dpad_speed_ratio = 0.5`, so 225 px/s with the default 450); it follows if `pointer_max_speed` is changed. The pointer has no libinput acceleration (labwc `rc.xml`), so these are real px/s. On an HDMI display both are scaled by its size (`display_speed_scale`).
+- **Pointer stick** (the left one): dead zone against drift; power curve — slow/precise on small tilt, fast at the edge. Max 450 px/s (halved from 900 after device testing).
+- **Scroll stick** (the right one): logarithmic curve (`log(1+9x)/log(10)`) — a small push already scrolls at a useful rate, levelling off at 8.4 notches/s at full tilt (0.7× of the original 12 after device testing).
+- **D-pad pointer:** digital, half of the pointer stick's top speed (`dpad_speed_ratio = 0.5`, so 225 px/s with the default 450); it follows if `pointer_max_speed` is changed. The pointer has no libinput acceleration (labwc `rc.xml`), so these are real px/s. On an HDMI display both are scaled by its size (`display_speed_scale`).
 - **D-pad scrolling:** hold the button bound to `scroll_modifier` and press a D-pad direction that normally moves the pointer. This scrolls at the full-tilt `scroll_speed` and follows `natural_scroll`. Release the modifier to move the pointer again. The on-screen keyboard keeps D-pad navigation. Any model can use this binding.
 - **Vol / F + Vol held:** repeats after 0.4 s, then every 0.12 s (works in desktop and gamepad mode). A pop-up bar ([osd.md](osd.md)) shows the level on the left edge of the screen, vertically, with the number on top: blue for volume, amber for brightness. Brightness steps 10% and never goes below 5%.
 - **On-screen keyboard:** custom ([on-screen-keyboard.md](on-screen-keyboard.md)), part of the input daemon, so the daemon always knows whether it is open (its window runs in the daemon's display process, see below). Left stick still moves the pointer while it is open.
@@ -104,10 +104,20 @@ The daemon waits for a stable edge and uses the current lid position as its base
 - Power held 1–3 s and released: cancelled (no menu, no shutdown).
 - Copy/paste: Ctrl+Shift+C/V when the active window is a terminal (foot, xterm, …), else Ctrl+C/V.
 - On-screen keyboard: US layout, 5 rows (`~ 1–0 ⌫ / Tab q–p - / a–l ; ' \ / ⇧ z–m , . / ↑ / Ctrl Alt Space = [ ] ← ↓ → Hide`). Physical L1/R1/R2 still give Esc/Enter/Backspace while it is open.
-- In `input.conf`, `[settings]` holds pointer and scroll speeds, dead zone, scroll curve (`scroll_log_k`), Vol repeat timing and hold times. It also holds `natural_scroll` and `swap_sticks` (yes / no), `pad_layout` (`position` / `label`) and `lid_action` (`sleep` / `screen_off`).
+- In `input.conf`, `[settings]` holds pointer and scroll speeds, dead zones (`deadzone`, `deadzone_right`), scroll curve (`scroll_log_k`), Vol repeat timing and hold times. It also holds `natural_scroll` (yes / no), `stick_left` and `stick_right` ([stick roles](#stick-roles)), `pad_layout` (`position` / `label`) and `lid_action` (`sleep` / `screen_off`).
   - `[desktop]` maps buttons to `none`, `click_left/right/middle/back/forward`, `key:KEY_*`, `combo:KEY_*+KEY_*` (2–4 keys, pressed in order and released in reverse), `launch:<app id>` (a `.desktop` file started with `gio launch`), `copy`, `paste`, `osk_toggle`, `mode_gamepad`, `power_menu` or `scroll_modifier`.
   - `[hardware]` holds the stick axis inversion settings. See "Settings layers" below for file locations and precedence.
   - **A bad value is ignored, not fatal** (`config.py`): a number that doesn't parse, isn't finite or lies outside its range (`SETTING_RANGES`, for example `deadzone` 0–0.9, `pointer_max_speed` 1–5000, `haptic_strength` 0–1), a `[hardware]` value that isn't yes/no, and a `key:` whose name evdev doesn't know all keep the default and log one warning line in `~/.local/state/session/inputd.log` (`/etc/rg35xxh/input.conf: settings.deadzone: '1' outside 0.0..0.9 (ignored)`; the value from a lower layer, or the default, stays). Before, `invert_lx = maybe` stopped the daemon at every start, and `deadzone = 1` or `pointer_max_speed = inf` crashed it on the first stick move, so one typo on the FAT partition left the handheld without buttons (codebase audit 2026-10-30, M04). Not shown on screen: that is for the planned dependency checks.
+
+## Stick roles
+
+`stick_left` and `stick_right` say what each stick does in desktop mode: `pointer`, `scroll`, `arrows`, `wasd`, `actions` or `off`. Gamepad and External Controller modes pass the sticks through.
+
+- **Directions are buttons.** In `arrows`, `wasd` and `actions`, each direction is a button of its own (`ls_up` … `rs_right`; bound in `[desktop]` for `actions`), pressed and released through the same code as the others. `Core._resolve()` turns the role into those bindings, so a role change lets go of a held key like any other change of binding.
+- **When:** pressed beyond 40 % of the travel, or 5 points outside a larger dead zone; released 10 points below that. Two directions at once within the diagonal's 45°; a pressed direction keeps slightly more, so it doesn't flutter at the border.
+- **After** gamepad mode, the button test or a dark screen, a stick that is still pushed acts only once it has been let go. Otherwise a direction set to gamepad mode would switch straight back.
+- **Dead zones:** `deadzone` is the left stick's, `deadzone_right` the right one's.
+- **Older files** (`config._modernize()`, for every file): `swap_sticks = yes / no` stands for `scroll` + `pointer` or `pointer` + `scroll`, and `deadzone` without `deadzone_right` counts for both. A new name in the same file wins; between files the usual order decides, so `swap_sticks = no` in the boot file still undoes a profile's swap. With fewer than two sticks a swap means nothing. The Controls app writes the old line next to swapped roles, for v0.6.5, and `Layered.lock_lines` tells it which line of the boot file to name.
 
 ## Settings layers and live reload
 
@@ -135,7 +145,7 @@ Before 2026-11 the boot-partition file replaced `/etc/rg35xxh/input.conf` as a w
 
 **Live reload:** the 100 ms housekeeping compares `config.stamp()` (inode, mtime and size of every layer file and of `active`) and the trial's end time; on a change it reads all layers again and calls `Core.reconfigure()`. That releases what a held button's old binding holds, for the buttons whose binding changes (keys, clicks, the on-screen keyboard key), swallows their physical release, and swaps the tables; a held button whose binding stays is left alone (dragging the Controls app's vibration slider holds A while it saves; releasing every held button there cut the drag, 2026-11-17); in gamepad mode the pad is left alone. A held button holding a combination's action, or a combination's first button, whose binding (or combination) changes lets go of the combination too, and a held Vol stops repeating its old action (controls audit 2026-11-17, M02, M12). It is data only: no device is reopened. One exception, `haptic_strength`: the mode-change pulses are uploaded at a fixed strength, so after a change they are stopped, erased and uploaded again (`_haptics_rescale()`), like the stick re-centre does, and only in desktop mode with no feedback running.
 
-**Stick view** (Controls app): while `$XDG_RUNTIME_DIR/rg35xxh-controls-sticks.want` is younger than 2 s (the app touches it every second), the daemon writes one JSON line to `rg35xxh-controls-sticks` about 30 times a second (every 3rd tick, written to a temporary file and renamed): `lx ly rx ry` as the pointer and scroll logic see them (−1..1 after re-centre offsets and inversion, y down = +), `deadzone`, `mode`. When the flag goes stale the file is removed. A gamepad without stick axes produces no stick data. The app gets the data from the daemon because it holds the gamepad exclusively.
+**Stick view** (Controls app): while `$XDG_RUNTIME_DIR/rg35xxh-controls-sticks.want` is younger than 2 s (the app touches it every second), the daemon writes one JSON line to `rg35xxh-controls-sticks` about 30 times a second (every 3rd tick, written to a temporary file and renamed): `lx ly rx ry` as the pointer and scroll logic see them (−1..1 after re-centre offsets and inversion, y down = +), `deadzone`, `deadzone_right`, `mode`. When the flag goes stale the file is removed. A gamepad without stick axes produces no stick data. The app gets the data from the daemon because it holds the gamepad exclusively.
 
 ### Button test
 
@@ -143,7 +153,7 @@ The Controls app asks for a [button test](../apps/controls.md#button-test) with 
 
 The answer is one JSON line in `rg35xxh-controls-test`, written at most 30 times a second and only when it changes: `id`, `held`, `seen` (pressed since the start, so a tap shorter than the app's reading interval still counts), `last`, `left` (seconds until it ends without a press), `ended` (`hold`, `idle`, `screen`, `mode`, `app` or null) and `lx ly rx ry`. If it can't be written, the test ends, because the app couldn't show anything.
 
-**Minimal controls** (`config.minimal_problems()`): the pointer must still move (stick: dead zone ≤ 0.6 and speed ≥ 60 px/s, or D-pad ≥ 60 px/s) and some button must give a left click. The Controls app warns before a change that breaks either, then starts the usual countdown.
+**Minimal controls** (`config.minimal_problems()`): the pointer must still move (a stick whose role is `pointer`: dead zone ≤ 0.6 and speed ≥ 60 px/s, or D-pad ≥ 60 px/s) and some button must give a left click. The Controls app warns before a change that breaks either, then starts the usual countdown.
 
 ## Stopping, restarting, one instance
 
