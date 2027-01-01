@@ -16,6 +16,7 @@ on the left.
   Profiles       use, new, duplicate, rename, delete, export, import; Apps… links apps to a profile
                  (auto-switch per app, links.py)
   Reset          this profile, or everything
+  This handheld  Calibration (calibration.py) and, on models that have them, Stick lights (sticklights.py)
 
 Mixed into app.App (it uses App's change(), trial(), _register(), _scale() ...)."""
 import os
@@ -27,10 +28,12 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import actions as A  # noqa: E402
+from . import device  # noqa: E402
 from . import store  # noqa: E402
 from .calibration import CalibrationMixin  # noqa: E402
 from .combos_macros import ComboMacroMixin  # noqa: E402
 from .links import LinksMixin  # noqa: E402
+from .sticklights import StickLightsMixin  # noqa: E402
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 STICK_WANT = os.path.join(RUNTIME, "rg35xxh-controls-sticks.want")
@@ -49,7 +52,7 @@ def _lab(text, dim=False, markup=False, **kw):
     return lab
 
 
-class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
+class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin, StickLightsMixin):
     # ---- page --------------------------------------------------------------------------------
     def _advanced_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=6)
@@ -75,8 +78,9 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
                                   ("sticks", "Sticks", self._sec_sticks), ("scroll", "Scrolling", self._sec_scroll),
                                   ("timing", "Timing", self._sec_timing), ("profiles", "Profiles", self._sec_profiles),
                                   ("reset", "Reset", self._sec_reset),
-                                  ("calibration", "Calibration", self._sec_calibration)):
-            if name in ("sticks", "calibration") and not self.sticks:
+                                  ("calibration", "Calibration", self._sec_calibration),
+                                  ("lights", "Stick lights", self._sec_lights)):
+            if name in ("sticks", "calibration") and not self.sticks or name == "lights" and not device.stick_lights():
                 continue
             sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=6)
@@ -93,7 +97,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
 
     def _sidebar(self):
         """The sections: the profile's settings (the header names it), then what belongs to the
-        handheld, under a heading. All ten fit the smallest screen."""
+        handheld, under a heading."""
         self.adv_list = Gtk.ListBox()
         self.adv_list.get_style_context().add_class("sidebar")
         handheld = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -101,9 +105,10 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
         handheld.pack_start(_lab("This handheld", dim=True, margin_start=10, margin_top=4), False, False, 0)
         handheld.show_all()
 
-        def header(row, _before):
-            if row.name == "calibration":
-                row.set_header(handheld)
+        def header(row, before):
+            own = ("calibration", "lights")
+            first = row.name in own and (before is None or before.name not in own)
+            row.set_header(handheld if first else None)
         self.adv_list.set_header_func(header)
         self.adv_list.connect("row-selected", lambda _l, row: row and self.adv.set_visible_child_name(row.name))
         sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -118,6 +123,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
                 self.adv_list.select_row(row)
         self._sticks_watch()
         self._calibration_watch()
+        self._lights_watch()
 
     def open_advanced(self):
         if not self.cfg.app_settings:
@@ -573,6 +579,8 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin):
         text = "Back to Handtop's defaults. Both run 15 s on trial first."
         if self.sticks:
             text += " The calibration of the sticks stays: it belongs to this handheld and has its own reset."
+        if device.stick_lights():
+            text += " So do the stick lights." if self.sticks else " The stick lights stay."
         inner.pack_start(_lab(text, dim=True), False, False, 0)
         b1 = Gtk.Button(label="Reset this profile", halign=Gtk.Align.START)
         b1.connect("clicked", lambda *_: self.trial(store.system_values()))

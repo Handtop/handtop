@@ -5,6 +5,7 @@
 #           powersave governor plays 320 kbit/s MP3 and FLAC at ~12 % of it with no underruns,
 #           measured 2026-11-17)
 # off     : restore everything (Wi-Fi power save back off).
+# The lights around the sticks go off and come back with it (handtop-stick-lights looks at $STATE).
 set -uo pipefail
 . /etc/rg35xxh/lowpower.conf 2>/dev/null || true
 GPU=/sys/devices/platform/soc/1800000.gpu/devfreq/1800000.gpu
@@ -13,6 +14,7 @@ case "${1:-}" in
   on|on-audio)
     [ -e "$STATE" ] && exit 0
     mkdir -p "$STATE"
+    systemctl --no-block start handtop-stick-lights.service
     cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor > "$STATE/cpu-gov" 2>/dev/null
     cat "$GPU/governor" > "$STATE/gpu-gov" 2>/dev/null
     for b in /sys/class/backlight/*/bl_power; do echo 4 > "$b"; done
@@ -33,6 +35,7 @@ case "${1:-}" in
     else for w in /sys/class/net/wl*; do iw dev "$(basename "$w")" set power_save off 2>/dev/null; done; fi   # NetworkManager default (rtw88 stalls with it on)
     for b in /sys/class/backlight/*/bl_power; do echo 0 > "$b"; done
     rm -rf "$STATE"
+    systemctl --no-block start handtop-stick-lights.service
     ;;
   *) echo "usage: $0 on|on-audio|off" >&2; exit 2 ;;
 esac

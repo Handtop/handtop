@@ -6,7 +6,7 @@ A vertical body with a 640×480 screen and **one stick** at the bottom left: it 
 
 Images: `handtop-<date>-<version>-rg40xx-v.img.xz` (DDR4) and `handtop-<date>-<version>-rg40xx-v-DDR3.img.xz`, in the "Test required" pre-release.
 
-**Please check especially:** The stick moves the pointer in every direction and comes back to the centre (Controls → Advanced → Sticks shows it); whether pressing the stick gives a click (L3, copy by default); Y + stick scrolls; the screen fills edge to edge (bigger panel, same resolution). Everything else: the [tester checklist](checklist.md).
+**Please check especially:** The stick moves the pointer in every direction and comes back to the centre (Controls → Advanced → Sticks shows it); whether pressing the stick gives a click (L3, copy by default); Y + stick scrolls; the screen fills edge to edge (bigger panel, same resolution); the lights around the stick ([five things to try](../../docs/apps/stick-lights.md#to-check-on-a-handheld)). Everything else: the [tester checklist](checklist.md).
 
 ## Results
 

@@ -113,3 +113,16 @@ def test_cube_screen_margins_and_controls():
     led_x, led_y, width, _ = cube.leds[0]
     assert sx + sw < led_x and led_x + width <= x - gap - radius
     assert abs(led_y - (y - gap)) <= 2
+
+
+@pytest.mark.parametrize(("value", "lights"), [(True, True), (False, False), (None, False)])
+def test_stick_lights_from_profile(monkeypatch, value, lights):
+    profile = ModuleType("handtop_profile")
+    fields = {} if value is None else {"outputs.rgb_leds": value}
+    profile.load = lambda: SimpleNamespace(get=fields.get)
+    monkeypatch.setitem(sys.modules, "handtop_profile", profile)
+    assert device.stick_lights() is lights
+    profile.load = lambda: None
+    assert device.stick_lights() is False
+    monkeypatch.setitem(sys.modules, "handtop_profile", None)
+    assert device.stick_lights() is False

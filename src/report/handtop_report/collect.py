@@ -41,7 +41,8 @@ _HANDTOP_DIAGNOSTIC = frozenset((
     "handtop-update-apply.service", "handtop-update-boot-check.service", "rg35xxh-panel.service",
     "systemd-suspend.service", "sleep.target", "suspend.target", "rg35xxh-update", "handtop-update",
     "rg35xxh-panel", "rg35xxh-display", "rg35xxh-sleep", "rg35xxh-autosleep", "systemd-sleep",
-    "handtop-bluetooth-wake.service", "handtop-bluetooth-wake",
+    "handtop-bluetooth-wake.service", "handtop-bluetooth-wake", "handtop-stick-lights.service",
+    "handtop-stick-lights",
 ))
 # Handtop's WirePlumber scripts log what they decide as a notice: which output takes over, its volume.
 _SOUND_NOTICE = "s-handtop: "

@@ -2,10 +2,11 @@
 # Notes when the handheld woke up (seconds since boot, sleep included), before the session goes
 # on: rg35xxh-display uses it to tell a display that drops because of the sleep from a replug.
 # And headphones that were connected before the sleep are connected again (handtop-bluetooth-wake).
+# The stick lights lost their power in the sleep and what to show with it (handtop-stick-lights).
 case "$1" in
   pre) timeout 3 /usr/local/sbin/handtop-bluetooth-wake save ;;
   post)
     cut -d' ' -f1 /proc/uptime > /run/handtop-resumed
-    systemctl --no-block start handtop-bluetooth-wake.service ;;
+    systemctl --no-block start handtop-bluetooth-wake.service handtop-stick-lights.service ;;
 esac
 exit 0

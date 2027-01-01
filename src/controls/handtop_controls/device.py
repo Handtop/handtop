@@ -20,6 +20,16 @@ def capabilities():
             profile.get("input.lid", False))
 
 
+def stick_lights():
+    """Whether the model has coloured lights around its sticks."""
+    try:
+        from handtop_profile import load
+    except ImportError:
+        return False
+    profile = load()
+    return profile is not None and profile.get("outputs.rgb_leds", False) is True
+
+
 def initial_size():
     """(width, height) for a new main window: the internal screen less the taskbar. labwc maximizes
     normal windows only after they map, so without this the window shows at its small natural size

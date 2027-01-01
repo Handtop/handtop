@@ -25,7 +25,7 @@ background while you type.
 Time since the start and sleeps, free memory and card space, battery and charger, the
 screens and their modes, where sound plays, the Bluetooth adapters and the kind of
 device connected ("audio-headphones"), the USB IDs and drivers of what is plugged in
-("0bda:a729"), External Controller, the theme, and Handtop's kernel modules. No device,
+("0bda:a729"), External Controller, the stick lights, the theme, and Handtop's kernel modules. No device,
 display, network or profile has its name in there. A theme you made is "own".
 
 The logs come from **this boot and the previous one**, so a problem that froze the

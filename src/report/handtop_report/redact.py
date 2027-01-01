@@ -12,7 +12,8 @@ HANDTOP_UNITS = (
     "handtop-update-apply.service", "handtop-update-boot-check.service",
     "rg35xxh-panel.service", "rg35xxh-btpad.service", "rg35xxh-btclassic.service",
     "rg35xxh-switchbt.service", "rg35xxh-usbpad.service", "rg35xxh-switchpad.service",
-    "handtop-bluetooth-wake.service", "systemd-suspend.service", "sleep.target", "suspend.target",
+    "handtop-bluetooth-wake.service", "handtop-stick-lights.service", "systemd-suspend.service",
+    "sleep.target", "suspend.target",
 )
 SYSTEM_UNITS = (
     "systemd-journald.service", "systemd-udevd.service", "systemd-logind.service",

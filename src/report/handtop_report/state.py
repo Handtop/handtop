@@ -16,6 +16,7 @@ from pathlib import Path
 from . import _profile_tools
 
 _SYS, _PROC = Path("/sys"), Path("/proc")
+_STICK_LIGHTS = Path("/var/lib/handtop/stick-lights")
 _BLUETOOTH_LIBRARY = "/usr/local/lib/handtop-bluetooth"
 # Modules Handtop adds to ROCKNIX's kernel and that something depends on: missing ones explain a lot.
 _MODULES = ("btusb", "rfcomm", "uhid", "sunxi_cedrus", "rocknix_singleadc_joypad", "snd_soc_sunxi_ahub",
@@ -134,6 +135,19 @@ def _controller(_command):
             f"battery saver {'on' if saved.get('power') == 'saver' else 'off'}, adapter {adapter}")
 
 
+def _stick_lights(_command):
+    """Only on a model that has them. Whether the lights answer can't be known: nothing is read back."""
+    found = list((_SYS / "class/leds").glob("*:kbd_backlight/brightness"))
+    if not found:
+        return None
+    match = re.fullmatch(r"(on|off) ([a-z-]{1,20}) ([0-9]{1,3}) ([0-9]{1,3}) ([0-9a-f]{6}) ([0-9a-f]{6}) (red|plain)",
+                         _read(_STICK_LIGHTS, ""))
+    chosen = (f"{match[1]}, {match[2]}, speed {match[3]}, {match[4]} %, {match[5]} {match[6]}, "
+              f"red on low battery {'on' if match[7] == 'red' else 'off'}" if match else "never set")
+    low = ", battery low" if Path("/run/handtop-stick-lights-low").exists() else ""
+    return f"stick lights: {chosen}; power {'on' if _read(found[0]) != '0' else 'off'}{low}"
+
+
 def _settings(_command):
     theme = _word(_read(_config("theme"), "handtop-dark"), "own")
     if theme != "own" and not Path("/usr/share/rg35xxh/themes", theme).is_dir():
@@ -161,7 +175,7 @@ def _parts(_command):
     return line
 
 
-READERS = (_system, _room, _battery, _screens, _sound, _bluetooth, _usb, _controller, _settings, _parts)
+READERS = (_system, _room, _battery, _screens, _sound, _bluetooth, _usb, _controller, _stick_lights, _settings, _parts)
 
 
 def lines(command, probe):

@@ -60,6 +60,13 @@ DELAY=$(num RG35XXH_LOWBATTERY_DELAY "$DELAY" 180)
 buzz3() {
   for _ in 1 2 3; do : > "$HAPTIC"; sleep 0.8; done
 }
+# The lights around the sticks turn red while the battery is low, if chosen in Controls.
+LIGHTS=""
+lights() {
+  [ "$LIGHTS" = "$1" ] && return
+  LIGHTS=$1
+  sudo -n /usr/local/sbin/handtop-stick-lights "$1" || log "stick lights: $1 failed"
+}
 charging() { [ "$(cat "$USB/online" 2>/dev/null)" = 1 ]; }
 
 shutdown_now() {
@@ -94,6 +101,7 @@ countdown() {
 check() {
   cap=$(cat "$BAT/capacity" 2>/dev/null) || return 0
   case "$cap" in ''|*[!0-9]*) return 0 ;; esac
+  if ! charging && [ "$LOW_WARN_PCT" -gt 0 ] && [ "$cap" -le "$LOW_WARN_PCT" ]; then lights low; else lights normal; fi
   if charging; then
     rm -f "$WARNED" "$LOW_WARNED"            # charging: warn again next time
     if [ ! -e "$FULL_SHOWN" ] && { [ "$(cat "$BAT/status" 2>/dev/null)" = Full ] || [ "$cap" -ge 100 ]; }; then

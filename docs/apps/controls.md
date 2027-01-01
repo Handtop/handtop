@@ -48,7 +48,7 @@ The header names the profile these settings belong to. Sections on the left:
 | Profiles | Use (on trial, below), **Apps…** (auto-switch, below), New, Duplicate, Rename (the on-screen keyboard comes up for names; links follow), Delete (not the profile in use; its links go too), Export / Import as a `.conf` file. Profiles with linked apps show "· N apps" |
 | Reset | this profile, or everything (the other profiles are deleted once the reset is kept) |
 
-Below them, under **This handheld**: **[Calibration](#calibration)**, on models with sticks. It isn't part of any profile, and Reset leaves it alone.
+Below them, under **This handheld**: **[Calibration](#calibration)**, on models with sticks. It isn't part of any profile, and Reset leaves it alone. The same goes for the **[Stick lights](stick-lights.md)**, on models that have them: a colour for each stick, effects, brightness, and red on low battery.
 
 ## Calibration
 

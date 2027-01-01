@@ -26,6 +26,7 @@ EOF
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/rfkill"
 cp "$T/bin/rfkill" "$T/bin/amixer"
 printf '#!/bin/sh\necho "$*" >> "%s/modprobe.txt"\n' "$T" > "$T/bin/modprobe"
+printf '#!/bin/sh\necho "$*" >> "%s/systemctl.txt"\n' "$T" > "$T/bin/systemctl"
 chmod +x "$T/bin/"*
 
 led() {
@@ -63,6 +64,8 @@ echo "ok    H profile powers green on then red off and leaves RGB alone"
 [ "$(cat "$T/modprobe.txt")" = handtop-hdmi-5v ]
 safe_rm "$T/modprobe.txt"
 echo "ok    H profile loads the HDMI 5 V module"
+[ ! -e "$T/systemctl.txt" ]
+echo "ok    H profile starts no stick lights"
 
 led green:power
 led red:status
@@ -87,6 +90,8 @@ expect rgb:kbd_backlight 0
 expect white:kbd_backlight 0
 expect orange:backlight 9
 echo "ok    profile selects power and status by function and switches off RGB"
+grep -Fqx -- '--no-block start handtop-stick-lights.service' "$T/systemctl.txt"
+echo "ok    then the stick lights come on as chosen, without waiting for them"
 
 led green:power
 led red:status

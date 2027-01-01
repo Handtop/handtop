@@ -40,6 +40,7 @@ CSS = b"""
 .rg-dim { opacity: 0.75; }
 .rg-mapping { border: 1px solid alpha(@theme_fg_color, 0.35); border-radius: 4px; padding: 4px 8px; }
 .rg-card { border: 1px solid alpha(@theme_fg_color, 0.35); border-radius: 4px; padding: 6px 8px; }
+.rg-swatch { padding: 0; min-width: 0; min-height: 0; border: none; }
 .rg-sub { border-left: 3px solid alpha(@theme_fg_color, 0.35); margin-left: 10px; padding-left: 10px; }
 """
 
@@ -78,7 +79,8 @@ class App(AdvancedMixin):
         self._filling_settings = False
         self.win = Gtk.Window(title="Controls")
         self.win.set_default_size(*device.initial_size())
-        self.win.connect("destroy", lambda *a: (self.test_stop(), self.calibration_stop(), self.loop.quit()))
+        self.win.connect("destroy", lambda *a: (self.test_stop(), self.calibration_stop(), self.lights_stop(),
+                                                 self.loop.quit()))
         self.win.connect("key-press-event", self._key)
         self.lock_widgets = {}             # greyed by the boot file: widget -> (section, key)
         self.flash_ids = []

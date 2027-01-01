@@ -49,6 +49,7 @@ if profile_get id >/dev/null; then
   fi
   if rgb=$(profile_get outputs.rgb_leds) && [ "$rgb" = true ]; then
     set_led_function kbd_backlight 0
+    systemctl --no-block start handtop-stick-lights.service      # as chosen in Controls; off until then
   fi
 else
   echo "rg35xxh-hwinit: profile unavailable, using RG35XX H LED defaults" >&2

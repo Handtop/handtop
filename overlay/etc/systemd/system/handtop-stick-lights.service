@@ -1,0 +1,10 @@
+[Unit]
+Description=Lights around the sticks, as chosen in Controls
+# Only on models that have them, once somebody chose something.
+ConditionPathExistsGlob=/sys/class/leds/*:kbd_backlight
+ConditionPathExists=/var/lib/handtop/stick-lights
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/handtop-stick-lights apply
+TimeoutStartSec=20

@@ -26,6 +26,7 @@ handtop-report-send.timer                on-demand
 handtop-report-send.service              on-demand
 handtop-report-send-now.service          on-demand
 handtop-bluetooth-wake.service           on-demand
+handtop-stick-lights.service             on-demand
 rg35xxh-bootlog.service                  on-demand
 rg35xxh-bootlog-update.service           on-demand
 rg35xxh-btclassic.service                on-demand

@@ -92,6 +92,19 @@ def test_every_line(handheld):
         "modules: btusb, rfcomm, sunxi_cedrus, snd_soc_sunxi_ahub; not loaded: rocknix_singleadc_joypad"]
 
 
+def test_stick_lights_only_where_there_are_some(handheld, monkeypatch):
+    monkeypatch.setattr(state, "_STICK_LIGHTS", handheld / "stick-lights")
+    assert not any("stick lights" in line for line in state.lines(command, collect._probe))
+    led = handheld / "sys/class/leds/rgb:kbd_backlight"
+    led.mkdir(parents=True)
+    (led / "brightness").write_text("0\n")
+    assert state._stick_lights(command) == "stick lights: never set; power off"
+    (led / "brightness").write_text("1\n")
+    (handheld / "stick-lights").write_text("on breathe-slow 5 60 ff5000 0000ff red\n")
+    line = "stick lights: on, breathe-slow, speed 5, 60 %, ff5000 0000ff, red on low battery on; power on"
+    assert line in state.lines(command, collect._probe) and redact.redact_line(line, strict=False) == line
+
+
 def test_no_name_or_address(handheld):
     text = "\n".join(state.lines(command, collect._probe))
     for private in ("Anna", "준수", "JASON", "8C:88", "Samsung", "H4ZR", "Realtek", str(handheld)):

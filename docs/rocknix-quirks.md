@@ -14,7 +14,7 @@ Most ROCKNIX quirk scripts only write ROCKNIX-specific settings files; the table
 | `common/050-audio` | PipeWire; `amixer -c0 sset Master 100%`; volume via PipeWire | **Yes** — set ALSA Master 100% at boot |
 | `common/020-rumble` | Rumble switch at `/sys/devices/platform/**/rumble_enable` | **Yes** — ensure enabled for shutdown haptic |
 | `common/055-hdmi-check` | Picks 720p/1080p DRM mode for EmulationStation | No — labwc handles outputs |
-| `030-analog_leds`, `bin/analog_sticks_ledcontrol` | RGB stick LEDs over `/dev/ttyS2` (other models) | **Partly** — Handtop sets `*:kbd_backlight` brightness to zero on models with RGB stick LEDs |
+| `030-analog_leds`, `bin/analog_sticks_ledcontrol` | RGB stick LEDs over `/dev/ttyS2` (other models) | **Yes** — [stick lights](apps/stick-lights.md) |
 | `002-turbo-mode`, `020-fan_control`, `050-modifiers`, `090/091-ui_*`, `020-set_audio_latency` | ROCKNIX UI settings only | No |
 | `bin/gpu_overclock` | see above | merged into governor service |
 
@@ -26,8 +26,8 @@ to the power LED and then `0` to the status LED. On the RG35XX H those are
 `green:power` and `red:status`. An unavailable profile uses those exact names as
 the fallback. With a usable profile, each missing key leaves that LED alone.
 
-The RG40XX V and RG CubeXX model profiles set `outputs.rgb_leds = true`. That tells the service to
-turn off their `*:kbd_backlight` LEDs through sysfs after the power and status writes.
+On models whose profile sets `outputs.rgb_leds = true` it then turns the `*:kbd_backlight` LEDs off
+and starts `handtop-stick-lights.service` ([stick lights](apps/stick-lights.md)).
 `tools/test-hwinit.sh` checks the LED choices with `RG35XXH_HWINIT_SYSFS` pointing at a
 fake sysfs tree.
 

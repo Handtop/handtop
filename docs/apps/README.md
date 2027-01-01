@@ -25,7 +25,7 @@ Python code uses `handtop_profile.display` (`stick_count()`, `speaker_count()`, 
 | `input.sticks`, `input.l3_r3` | Controls, Re-center sticks, Doom, External Controller's status screen, the input daemon |
 | `input.lid` | Controls, the input daemon |
 | `outputs.speakers` | Sound |
-| `outputs.rgb_leds` | The hardware setup at boot (`rg35xxh-hwinit`) |
+| `outputs.rgb_leds` | Controls (Stick lights), the hardware setup at boot (`rg35xxh-hwinit`) |
 | `outputs.hdmi_5v` | The hardware setup at boot |
 | `usb.ports` | External Controller (which port goes to the PC) |
 | `input.volume_keys`, `outputs.hdmi`, `outputs.motor`, `radios.wifi`, `radios.bluetooth` | Nobody yet: every model so far has them. The first model without one needs Display, Controls' vibration page, the taskbar and others to ask |
