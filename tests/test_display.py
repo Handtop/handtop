@@ -107,11 +107,20 @@ def test_extend_uses_preferred_mode_instead_of_current(monkeypatch, tmp_path):
                          "--pos", "600,1080")
 
 
+def test_mirror_takes_the_rate_closest_to_60():
+    """A TV that lists 640x480 up to 75 Hz dropped out at 75 and came back, over and over."""
+    rates = lambda *hz: {"modes": [{"width": 640, "height": 480, "refresh": r} for r in hz]}  # noqa: E731
+    outs = {display.INTERNAL: handheld()}
+    assert display.mirror_spec(rates(75, 72.809, 66.667, 60, 59.94), outs) == "640x480@60.000"
+    assert display.mirror_spec(rates(85.008, 75, 59.94), outs) == "640x480@59.940"
+    assert display.mirror_spec(rates(), outs) == "640x480"
+
+
 @pytest.mark.parametrize("width,height", [(640, 480), (720, 720), (720, 480)])
 def test_mirror_matches_panel_resolution_at_shared_origin(monkeypatch, tmp_path, width, height):
     calls = layout_calls(monkeypatch, tmp_path, monitor(width, height), handheld(width, height), "mirror")
-    assert calls == [("--output", "HDMI-A-1", "--on", "--mode", f"{width}x{height}", "--transform", "normal",
-                      "--pos", "0,0"),
+    assert calls == [("--output", "HDMI-A-1", "--on", "--mode", f"{width}x{height}@60.000Hz", "--transform",
+                      "normal", "--pos", "0,0"),
                      ("--output", display.INTERNAL, "--on", "--mode", f"{width}x{height}@60.000Hz", "--pos", "0,0")]
 
 

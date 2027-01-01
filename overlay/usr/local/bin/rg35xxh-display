@@ -400,6 +400,15 @@ def mirror_size(outs):
     return f"{w}x{h}"
 
 
+def mirror_spec(ext, outs):
+    """Mirror's mode on the monitor: its size at the rate closest to 60 Hz. Given the size alone,
+    wlr-randr takes the highest rate. A TV that lists 640x480 at 75 Hz dropped out a second after it
+    came on and connected again, over and over."""
+    size = mirror_size(outs)
+    rates = [md for md in ext.get("modes", []) if f"{md['width']}x{md['height']}" == size]
+    return mode_spec(min(rates, key=lambda md: abs(md["refresh"] - 60))) if rates else size
+
+
 # Both run in the picker's UI loop, which also counts down a mode test: each has a time limit,
 # so a stuck compositor request or notification daemon cannot hold the switch-back up for good
 # (codebase audit 2026-10-30, M10).
@@ -678,10 +687,9 @@ def check(ext, spec, transform, layout):
     name = ext["name"]
     fallback = default_spec(current)
     if layout == "mirror":
-        matches = [md for md in current.get("modes", []) if mode_spec(md).split("@")[0] == spec]
-        if not matches:
+        if "@" not in spec:                       # the monitor doesn't list the panel's size
             return outs, False
-        fallback = mode_spec(min(matches, key=lambda md: abs(md["refresh"] - 60)))
+        fallback = spec
     if wanted not in (None, "normal") and output_transform(current) != wanted:
         log(f"  {connector(name)} did not apply transform {wanted}; trying normal | {summary(outs)}")
         randr("--output", name, "--on", *mode_args(current, spec, "normal"), "--pos", "0,0")
@@ -787,7 +795,7 @@ def _apply(osk=None, *, before_picker=None, restore=False, temporary=None):
     if before_picker and matching_monitor(outs, before_picker):
         previous = output_transform(before_picker)
     if m == "mirror":
-        spec, transform = mirror_size(outs), "normal"
+        spec, transform = mirror_spec(ext, outs), "normal"
         before = output_transform(ext) or previous
         if key and original is None and before is not None:
             transforms[key] = before
