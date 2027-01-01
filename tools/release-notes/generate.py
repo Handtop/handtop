@@ -20,7 +20,7 @@ from privacy import check_public, markdown_names, screen_outputs
 
 TOP = Path(__file__).resolve().parents[2]
 DISCLAIMER = (
-    "Handtop is an unofficial hobby project with no affiliation with Anbernic, ROCKNIX, "
+    "Handtop is an independent open-source project with no affiliation with Anbernic, ROCKNIX, "
     "LibreELEC, Debian, Microsoft or Nintendo. See the disclaimer in the README."
 )
 

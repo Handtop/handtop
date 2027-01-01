@@ -22,7 +22,7 @@ Login: user "rg", password "rg35xxh". SSH is off: turn it on with Apps > Enable 
 (it asks you to choose your own password first).
 Do not edit KERNEL, dtb*.img or extlinux\ unless you know what you are doing.
 
-Disclaimer: Handtop is an unofficial hobby project, not affiliated with or endorsed by
+Disclaimer: Handtop is an independent open-source project, not affiliated with or endorsed by
 Anbernic, ROCKNIX, Nintendo, Microsoft or anyone else named; product names are trademarks of
 their owners. It comes "as is", without warranty: use it at your own risk (full text: README
 on https://github.com/Handtop/handtop).

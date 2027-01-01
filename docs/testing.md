@@ -16,9 +16,10 @@ have one of them, you can help make it work, and it only takes an evening.
   screen, buttons and hardware set up from public sources (ROCKNIX, Anbernic's own firmware).
   It passed every build check and a virtual test of its screen size before release; whether it
   runs on the real hardware is what testers find out.
-- It follows the same safety rules as every Handtop image: no writes to the power chip, no
-  endless vibration, nothing a model doesn't declare. Keep your stock firmware card: swapping the
-  card back takes you back to stock.
+- It follows the same safety rules as every Handtop image: charging limits stay as they are, no
+  endless vibration, nothing a model doesn't declare. The power chip gets one change, the 5 V
+  that displays need on battery ([how](apps/display.md#on-battery)). Keep your stock firmware
+  card: swapping the card back takes you back to stock.
 - Something may not work: a button mapped wrong, a feature missing. That's what we need to hear
   about.
 
