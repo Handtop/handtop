@@ -15,13 +15,13 @@ MINUTE, HOUR = 60_000, 3_600_000
 
 class In(ctypes.Structure):
     _fields_ = [("now", ctypes.c_ulonglong)] + [
-        (n, ctypes.c_int) for n in ("enabled", "blocked", "charger", "battery", "plug", "search")]
+        (n, ctypes.c_int) for n in ("enabled", "blocked", "charger", "battery", "plug", "search", "events")]
 
 
 class State(ctypes.Structure):
     _fields_ = [(n, ctypes.c_int) for n in ("on", "connected", "stopped", "charging")] + [
         (n, ctypes.c_ulonglong) for n in ("charger_came", "search_end", "look_end", "next_look", "next_long",
-                                          "gone_since")] + [("why", ctypes.c_char_p)]
+                                          "gone_since", "charger_left")] + [("why", ctypes.c_char_p)]
 
 
 @pytest.fixture(scope="module")
@@ -47,6 +47,7 @@ class Handheld:
         self.lib, self.state, self.now = lib, State(), now
         self.inp = In(enabled=1, battery=60, **values)
         self.answers_after = None       # ms after the 5 V, None: no display
+        self.hdmi_ready = True
         self.plug_without_5v = False
         self.on_since, self.on_time, self.switches, self.forbidden_on = None, 0, 0, 0
         lib.start(ctypes.byref(self.state))
@@ -55,11 +56,13 @@ class Handheld:
     def step(self):
         powered = self.on_since is not None and self.answers_after is not None \
             and self.now - self.on_since >= self.answers_after
-        self.inp.plug = int(self.plug_without_5v or powered)
+        self.inp.plug = int(self.plug_without_5v or powered) if self.hdmi_ready else -1
         self.inp.now = self.now
         was = self.state.on
         delay = self.lib.step(ctypes.byref(self.state), ctypes.byref(self.inp))
         self.inp.search = 0
+        if not self.inp.blocked:
+            self.inp.events = 0
         assert 1 <= delay <= 3000
         if self.state.on and not was:
             self.on_since, self.switches = self.now, self.switches + 1
@@ -126,6 +129,17 @@ def test_a_monitor_that_needs_no_5v_gets_it_too(logic):
     assert h.run(3000).state.connected and h.state.on
 
 
+def test_wait_for_hdmi_driver_before_pulsing(logic):
+    h = Handheld(logic)
+    h.hdmi_ready = False
+    assert h.run(MINUTE).on_time == 0 and h.why == "HDMI not ready"
+    h.hdmi_ready = True
+    h.answers_after = 30
+    assert h.run(1200).state.connected
+    h.hdmi_ready = False
+    assert not h.run(1000).state.on
+
+
 def test_a_charger_always_wins_at_once(logic):
     for before in (0, 50, 1000, 2990, 40_000):
         for display in (None, 30):
@@ -154,9 +168,44 @@ def test_a_charger_that_flickers_while_it_connects(logic):
 def test_pulling_a_charger_brings_the_display_back_at_once(logic):
     h = Handheld(logic, charger=1).run(MINUTE)
     h.answers_after = 30
-    h.change(charger=0)
+    h.change(charger=0, events=1)
     assert h.state.on
+    h.run(50).change(events=1)             # AXP717 also reports the debounced removal
     assert h.run(200).state.connected
+
+
+@pytest.mark.parametrize("asleep", [False, True])
+def test_notifications_between_samples_survive_a_low_gap(logic, asleep):
+    h = Handheld(logic).run(1000)
+    if asleep:
+        h.change(blocked=1)
+    # The high and low have already happened by the time the worker runs.
+    h.inp.events += 2
+    h.now += 100
+    h.change(blocked=0)
+    assert not h.state.on and h.why == "charger settling"
+    assert not h.run(2900).state.on
+    assert h.run(200).state.on
+    h.change(events=1)                    # one coalesced notification is enough
+    assert not h.state.on
+
+
+def test_wake_cannot_identify_an_event_as_an_old_charger_leaving(logic):
+    h = Handheld(logic, charger=1).run(MINUTE)
+    h.change(blocked=1)
+    h.change(blocked=0, charger=0, events=2)
+    assert not h.state.on and h.why == "charger settling"
+
+
+@pytest.mark.parametrize("interruption", ["blocked", "charger"])
+def test_low_battery_only_keeps_an_uninterrupted_picture(logic, interruption):
+    h = Handheld(logic)
+    h.answers_after = 30
+    h.run(500).change(battery=14)
+    assert h.state.connected
+    h.change(**{interruption: 1}).run(5000).change(**{interruption: 0})
+    assert not h.state.on and h.why == "battery low"
+    assert h.change(battery=15).run(200).state.connected
 
 
 def test_sleep_and_shutdown(logic):

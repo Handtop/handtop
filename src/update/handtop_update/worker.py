@@ -168,6 +168,9 @@ def progress(started):
         if (type(stamp) in (int, float) and started <= stamp <= time.monotonic() and type(step) is str
                 and (percent is None or (type(percent) in (int, float) and math.isfinite(percent)
                                          and 0 <= percent <= 100))):
+            # A step can take minutes. Only a live transfer estimate goes stale.
+            if percent is not None and time.monotonic() - stamp > 3:
+                percent = None
             return step, percent
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         pass

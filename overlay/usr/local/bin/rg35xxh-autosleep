@@ -23,7 +23,8 @@ if [ "$(cat /sys/class/power_supply/axp20x-usb/online 2>/dev/null)" = 1 ] && [ "
 fi
 # Screen off keeps things running (SSH, downloads): never sleep there. rg35xxh-lowbattery turns
 # the screen back on at low battery and shuts down cleanly before the battery runs flat.
-if [ -e "$XDG_RUNTIME_DIR/rg35xxh-screen-off" ]; then
+# A failed restore can leave the cores offline even after the session flag has gone.
+if [ -e "$XDG_RUNTIME_DIR/rg35xxh-screen-off" ] || [ -e /run/rg35xxh-lowpower ]; then
   skip "Screen off, not sleeping"
 fi
 if music_playing; then

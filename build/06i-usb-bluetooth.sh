@@ -4,7 +4,7 @@
 # (build/kernel/usb-bluetooth/firmware.txt). See docs/usb-bluetooth.md and docs/kernel.md.
 #
 # Needs the ROCKNIX kernel tree built by 06b-cedrus.sh (same tree, so symbol versions match).
-# The driver is built out of tree, unchanged; ROCKNIX's .config stays as it is.
+# Use ROCKNIX's patched sources out of tree and leave its .config as it is.
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 source "$(dirname "$0")/lib/chroot.sh"
@@ -19,11 +19,19 @@ export ARCH=arm64 CROSS_COMPILE="$K/gcc15/bin/aarch64-none-linux-gnu-"
 [ -s "$K/rocknix.versions" ] || die "$K/rocknix.versions missing or empty: run 06b-cedrus.sh first"
 
 # 1. The options: none of them may be on in ROCKNIX's kernel, and what the driver builds on must be.
-mapfile -t OPTS < <(sed 's/#.*//; /^[[:space:]]*$/d' "$P/config.txt")
-for o in "${OPTS[@]}"; do
-  [[ $o =~ ^CONFIG_[A-Za-z0-9_]+=[my]$ ]] || die "$P/config.txt: not an option: $o"
-  ! grep -q "^${o%=*}=" "$K/rocknix.config" \
-    || die "ROCKNIX's kernel has ${o%=*} now: check whether this step is still needed"
+options=$(sed 's/#.*//; /^[[:space:]]*$/d' "$P/config.txt")
+mapfile -t OPTS <<< "$options"
+# The module names and the generic USB alias alone don't prove vendor support.
+required=("CONFIG_BT_HCIBTUSB=m" "CONFIG_BT_HCIBTUSB_BCM=y" "CONFIG_BT_HCIBTUSB_MTK=y"
+          "CONFIG_BT_HCIBTUSB_RTL=y" "CONFIG_BT_BCM=m" "CONFIG_BT_INTEL=m" "CONFIG_BT_MTK=m")
+[ "${#OPTS[@]}" = "${#required[@]}" ] || die "$P/config.txt: unexpected option count"
+for o in "${required[@]}"; do
+  grep -Fxq "$o" <<< "$options" || die "$P/config.txt: missing $o"
+  if grep "^${o%=*}=" "$K/rocknix.config" >/dev/null; then
+    die "ROCKNIX's kernel has ${o%=*} now: check whether this step is still needed"
+  elif [ "$?" != 1 ]; then
+    die "could not check $K/rocknix.config"
+  fi
 done
 for o in CONFIG_BT=m CONFIG_BT_RTL=m; do
   grep -Fxq "$o" "$K/rocknix.config" || die "ROCKNIX's kernel no longer has $o, which the driver needs"
@@ -49,7 +57,8 @@ make -C "$T" -s M="$M" KCFLAGS="-include $M/options.h" modules
 KO=("$M"/*.ko)
 "${CROSS_COMPILE}strip" --strip-debug "${KO[@]}"
 want=$(sed -n 's|^extra/usb-bluetooth/||p' "$TOP/build/pkg/modules.txt" | sort)
-[ "$want" = "$(printf '%s\n' "${KO[@]##*/}" | sort)" ] || die "built modules differ from build/pkg/modules.txt"
+built=$(printf '%s\n' "${KO[@]##*/}" | sort)
+[ "$want" = "$built" ] || die "built modules differ from build/pkg/modules.txt"
 
 # 4. Same kernel interface as ROCKNIX's modules (as for the others)
 stock=$(find "$ROCKNIX_EX/modules/$KVER" -type f -name 'bluetooth.ko*' -print -quit)
@@ -60,30 +69,46 @@ for m in "${KO[@]}"; do
   [ -n "$versions" ] || die "$m has no symbol versions"
   bad=$(awk 'NR==FNR { r[$2]=$1; next } ($2 in r) && r[$2]!=$1' "$K/rocknix.versions" - <<< "$versions")
   [ -z "$bad" ] || die "$m: symbol version mismatch against the ROCKNIX kernel: $bad"
-  [ "$(/sbin/modinfo -F vermagic "$m")" = "$vermagic" ] || die "vermagic mismatch: $m"
+  actual=$(/sbin/modinfo -F vermagic "$m")
+  [ -n "$vermagic" ] && [ "$actual" = "$vermagic" ] || die "vermagic mismatch: $m"
 done
 
-# 5. The firmware, out of Debian's package (apt checks its signature)
+# 5. Keep the verified Debian archive across builds. A newer backport can
+# change both the firmware bytes and the licence under the same filenames.
+version=20261124-1~bpo13+1
+sha=90d8823e68334d25f9f95687d9ade80ae7323c4f4be0bd047d8f7f6a24189d4a
+cache="$WORK/download/firmware-realtek_${version}_all.deb"
 FW="$ROOTFS/usr/lib/firmware/$KVER"
 D="$ROOTFS/tmp/usb-bluetooth"
+files=$(sed 's/#.*//; /^[[:space:]]*$/d' "$P/firmware.txt")
+[ -n "$files" ] || die "empty firmware list"
+mapfile -t FILES <<< "$files"
 [ ! -e "$D" ] || safe_rm -r "$D"
-[ ! -e "$FW" ] || safe_rm -r "$FW"
-mkdir -p "$D/x" "$FW/licenses"
+mkdir -p "$D/x" "$WORK/download"
 chroot_mount
-in_chroot "apt-get update -qq" || die "apt-get update failed (needed for the adapters' firmware)"
-in_chroot "cd /tmp/usb-bluetooth && apt-get download -qq -t $DEBIAN_SUITE-backports firmware-realtek" \
-  || die "can't download firmware-realtek"
-debs=("$D"/firmware-realtek_*.deb)
-[ "${#debs[@]}" = 1 ] && [ -f "${debs[0]}" ] || die "expected one firmware-realtek package in $D"
-dpkg-deb -x "${debs[0]}" "$D/x"
+deb="$cache"
+if [ ! -f "$cache" ]; then
+  in_chroot "timeout 300 apt-get update -qq" || die "apt-get update failed (needed for the adapters' firmware)"
+  in_chroot "cd /tmp/usb-bluetooth && timeout 300 apt-get download -qq firmware-realtek=$version" \
+    || die "can't download firmware-realtek $version: restore the verified package at $cache"
+  debs=("$D"/firmware-realtek_*.deb)
+  [ "${#debs[@]}" = 1 ] && [ -f "${debs[0]}" ] || die "expected one firmware-realtek package in $D"
+  deb="${debs[0]}"
+fi
+echo "$sha  $deb" | sha256sum -c --quiet - || die "checksum mismatch: $deb"
+actual=$(dpkg-deb -f "$deb" Version)
+[ "$actual" = "$version" ] || die "expected firmware-realtek $version in $deb"
+[ "$deb" = "$cache" ] || mv -T "$deb" "$cache"
+dpkg-deb -x "$cache" "$D/x"
+[ ! -e "$FW" ] || safe_rm -r "$FW"
+mkdir -p "$FW/licenses"
+install -m644 "$P/btmtk-ISC" "$FW/licenses/btmtk-ISC"
 gzip -9n < "$D/x/usr/share/doc/firmware-realtek/copyright" > "$FW/licenses/firmware-realtek.gz"
 chmod 644 "$FW/licenses/firmware-realtek.gz"
-mapfile -t FILES < <(sed 's/#.*//; /^[[:space:]]*$/d' "$P/firmware.txt")
 for f in "${FILES[@]}"; do
   [ -s "$D/x/usr/lib/firmware/$f" ] || die "firmware-realtek has no $f any more: update $P/firmware.txt"
   install -D -m644 "$D/x/usr/lib/firmware/$f" "$FW/$f"         # follows Debian's links
 done
-version=$(dpkg-deb -f "${debs[0]}" Version)
 safe_rm -r "$D"
 
 # 6. The modules. udev loads them when an adapter is plugged in.

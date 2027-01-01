@@ -26,7 +26,7 @@ to the power LED and then `0` to the status LED. On the RG35XX H those are
 `green:power` and `red:status`. An unavailable profile uses those exact names as
 the fallback. With a usable profile, each missing key leaves that LED alone.
 
-On models whose profile sets `outputs.rgb_leds = true` it then turns the `*:kbd_backlight` LEDs off
+On models whose profile sets `outputs.rgb_leds = true` it then turns the LED `rgb:kbd_backlight` off
 and starts `handtop-stick-lights.service` ([stick lights](apps/stick-lights.md)).
 `tools/test-hwinit.sh` checks the LED choices with `RG35XXH_HWINIT_SYSFS` pointing at a
 fake sysfs tree.

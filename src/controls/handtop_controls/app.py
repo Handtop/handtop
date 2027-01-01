@@ -439,7 +439,7 @@ class App(AdvancedMixin):
         if self.testing or self.busy:
             return
         try:
-            self.testing = buttontest.Request()
+            self.testing = buttontest.Request(clock=store.config.trial_clock)
         except OSError as e:
             self._error("Could not start the test", str(e))
             return
@@ -447,8 +447,9 @@ class App(AdvancedMixin):
         self._set_hover(None)
         self.hh.set_test({})
         self.change_btn.hide()
-        self.test_btn.set_label("Stop")
-        self._test_show({})
+        self.test_btn.set_label("Cancel")
+        self.map_label.set_text("Waiting for the controls…")
+        self.map_hint.set_text("")
         self.highlight.sync()
         self.test_timers = (GLib.timeout_add(buttontest.KEEP_MS, self._test_keep),
                             GLib.timeout_add(buttontest.READ_MS, self._test_read))
@@ -473,21 +474,28 @@ class App(AdvancedMixin):
             self.map_hint.set_text("")
 
     def _test_keep(self):
+        if self.testing.silent():
+            return self._test_read()         # check the answer before renewing after a pause
         try:
             self.testing.keep()
         except OSError:
-            pass                            # the daemon gives the controls back by itself
+            self.test_stop("The controls aren't answering. Try again.")
+            return False
         return True
 
     def _test_read(self):
+        first = not self.testing.answered
         data = self.testing.read()
         if data is None:
-            if self.testing.silent():
+            if not first or self.testing.silent():
                 self.test_stop("The controls aren't answering. Try again.")
+                return False
             return True
         if data.get("ended"):
             self.test_stop("Stopped: no press for 30 s" if data["ended"] == "idle" else None)
             return True
+        if first:
+            self.test_btn.set_label("Stop")
         self._test_show(data)
         if self.hh.set_test(data):
             self.area.queue_draw()

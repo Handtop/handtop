@@ -71,7 +71,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
                                 "lib", "handtop-bluetooth"))
 import handtop_bluetooth  # noqa: E402
 
-HCI = None                    # our adapter, "hci0" (choose_adapter)
+HCI = LOCAL = INSTANCE = None  # our adapter, "hci0" (choose_adapter)
 BLUEZ = "org.bluez"
 OM_IFACE = "org.freedesktop.DBus.ObjectManager"
 PROP_IFACE = "org.freedesktop.DBus.Properties"
@@ -227,7 +227,7 @@ def strangers(devices, paired_before):
     """Devices to unpair when the mode ends: paired during it (not before), never trusted, i.e.
     never used the handheld as a controller (codebase audit 2026-10-30, H02)."""
     return sorted(path for path, d in devices.items()
-                  if d.get("Paired") and not d.get("Trusted") and path not in paired_before)
+                  if d.get("Paired") and not d.get("Trusted", True) and path not in paired_before)
 
 
 class Rejected(dbus.exceptions.DBusException):
@@ -247,6 +247,8 @@ class Agent(dbus.service.Object):
 
     @dbus.service.method(AGENT_IFACE, in_signature="os")
     def AuthorizeService(self, device, uuid):
+        if not self.accepts(device):
+            raise Rejected("Not the controller adapter")
         if str(uuid).lower() != HID_UUID:
             log("service refused", device, uuid)
             raise Rejected("Switch Controller mode accepts only its HID profile")
@@ -254,10 +256,14 @@ class Agent(dbus.service.Object):
 
     @dbus.service.method(AGENT_IFACE, in_signature="o")
     def RequestAuthorization(self, device):
+        if not self.accepts(device):
+            raise Rejected("Not the controller adapter")
         log("pairing accepted:", device)
 
     @dbus.service.method(AGENT_IFACE, in_signature="ou")
     def RequestConfirmation(self, device, passkey):
+        if not self.accepts(device):
+            raise Rejected("Not the controller adapter")
         log("pairing confirmed:", device, passkey)
 
     @dbus.service.method(AGENT_IFACE)
@@ -517,6 +523,7 @@ class Link:
 
     def __init__(self, pad, status, local_addr, on_connected, on_lost):
         self.pad, self.status = pad, status
+        self.local_addr = local_addr
         self.mac = bytes(int(x, 16) for x in local_addr.split(":"))    # big-endian, as 0x02 wants
         self.on_connected, self.on_lost = on_connected, on_lost
         self.ctrl = self.itr = None
@@ -534,7 +541,7 @@ class Link:
         for psm in (PSM_CTRL, PSM_ITR):
             s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind((socket.BDADDR_ANY, psm))
+            s.bind((local_addr, psm))
             s.listen(1)
             s.setblocking(False)
             GLib.io_add_watch(s.fileno(), GLib.IO_IN, self.on_accept, s, psm)
@@ -592,6 +599,7 @@ class Link:
                 for psm in (PSM_CTRL, PSM_ITR):
                     s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
                     s.settimeout(15)
+                    s.bind((self.local_addr, 0))
                     s.connect((addr, psm))
                     socks.append((s, psm))
             except OSError as e:
@@ -761,7 +769,7 @@ class Link:
     def subcommand(self, sub, args):
         if sub not in self.seen:
             self.seen.add(sub)
-            log(f"subcommand 0x{sub:02x} {bytes(args[:8]).hex(' ')}")
+            log(f"subcommand 0x{sub:02x}")
         ack, data = 0x80, b""
         if sub == 0x02:                                  # device info
             ack, data = 0x82, bytes([0x03, 0x48, 0x03, 0x02]) + self.mac + bytes([0x01, 0x01])
@@ -884,6 +892,8 @@ def battery_byte():
 def general_inquiry_code():
     """Answer the general inquiry code (GIAC 0x9E8B33), which the Switch and PCs search with,
     while the kernel's limited discoverable mode keeps the class's 0x2000 bit (see the top)."""
+    if not HCI or handtop_bluetooth.instance(HCI) != INSTANCE:
+        return
     try:
         subprocess.run(["hcitool", "-i", HCI, "cmd", "0x03", "0x003A", "01", "33", "8B", "9E"],
                        capture_output=True, timeout=5, check=True)
@@ -893,15 +903,17 @@ def general_inquiry_code():
 
 # ------------------------------------------------------------------ bluetoothd identity
 def btmgmt(*args):
-    index = ("--index", HCI[3:]) if HCI else ()       # without it, btmgmt changes hci0, whichever that is
+    if not HCI or handtop_bluetooth.instance(HCI) != INSTANCE:
+        return ""
+    index = ("--index", HCI[3:])       # without it, btmgmt changes hci0, whichever that is
     return subprocess.run(["btmgmt", *index, *args], input="quit\n", capture_output=True, text=True,
                           timeout=10).stdout
 
 
 def choose_adapter():
     """The adapter chosen in External Controller, or the one there is. Sets HCI for this run."""
-    global HCI
-    kind, HCI = handtop_bluetooth.pick(handtop_bluetooth.saved_choice())
+    global HCI, LOCAL, INSTANCE
+    kind, HCI, LOCAL, INSTANCE = handtop_bluetooth.controller_adapter()
     log("Bluetooth adapter:", f"{HCI} ({kind})" if HCI else "none")
 
 
@@ -913,7 +925,9 @@ def powered():
 
 
 def unblock_bt():
-    for d in glob.glob("/sys/class/rfkill/rfkill*"):
+    if not HCI or handtop_bluetooth.instance(HCI) != INSTANCE:
+        return
+    for d in glob.glob(f"{handtop_bluetooth.SYSFS}/{HCI}/rfkill*"):
         try:
             with open(f"{d}/type") as f:
                 if f.read().strip() != "bluetooth":
@@ -969,13 +983,13 @@ def identity(on):
             except FileNotFoundError:
                 pass
         log("bluetoothd: original identity")
-    subprocess.run(["systemctl", "daemon-reload"])
+    subprocess.run(["systemctl", "daemon-reload"], timeout=10)
     if on:
-        subprocess.run(["systemctl", "restart", "bluetooth.service"])
+        subprocess.run(["systemctl", "restart", "bluetooth.service"], timeout=15, check=True)
     else:
         # Queued, not waited for (see rg35xxh-btpad: waiting during our own stop deadlocks).
-        subprocess.run(["systemctl", "--no-block", "restart", "bluetooth.service"])
-    unblock_bt()
+        subprocess.run(["systemctl", "--no-block", "restart", "bluetooth.service"], timeout=5)
+    unblock_bt()                 # the applet can have blocked it meanwhile
     if on:
         for _ in range(50):
             if powered():
@@ -989,24 +1003,15 @@ def identity(on):
 def run():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
-    adapter_path = None
-    for _ in range(100):                 # bluetoothd has just been restarted
-        try:
-            om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-            adapter_path = next((p for p, ifs in om.GetManagedObjects().items()
-                                 if ADAPTER_IFACE in ifs and str(p) == f"/org/bluez/{HCI}"), None)
-        except dbus.exceptions.DBusException:
-            adapter_path = None
-        if adapter_path:
-            break
-        time.sleep(0.1)
-    if not adapter_path:
+    radio = handtop_bluetooth.Controller(dbus, bus, HCI, LOCAL, ADAPTER_IFACE, INSTANCE)
+    if radio.adapter is None:
         log("no Bluetooth adapter: stopping")
         return
-    adapter = bus.get_object(BLUEZ, adapter_path)
-    props = dbus.Interface(adapter, PROP_IFACE)
+    adapter_path, adapter, props = radio.path, radio.adapter, radio.props
     for attempt in range(3):
         unblock_bt()
+        if not radio.current():
+            return
         try:
             props.Set(ADAPTER_IFACE, "Powered", True)
             break
@@ -1015,18 +1020,22 @@ def run():
                 raise
             log(f"power on failed ({e.get_dbus_message()}), retrying")
             time.sleep(1)
-    btmgmt("class", "5", "8")             # peripheral / gamepad (in case anything changed it)
-    old_alias = props.Get(ADAPTER_IFACE, "Alias")
-    props.Set(ADAPTER_IFACE, "Alias", NAME)
+    if not radio.current():
+        return
+    btmgmt("class", "5", "8")             # peripheral / gamepad
+    local_addr = LOCAL
+    old_alias = radio.rename(NAME)
+    if not radio.current():
+        return
     props.Set(ADAPTER_IFACE, "Pairable", True)
-    local_addr = str(props.Get(ADAPTER_IFACE, "Address"))
 
     agent = Agent(bus, Agent.path)
-    agents = dbus.Interface(bus.get_object(BLUEZ, "/org/bluez"), "org.bluez.AgentManager1")
+    agent.accepts = radio.accepts
+    agents = dbus.Interface(bus.get_object(radio.owner, "/org/bluez"), "org.bluez.AgentManager1")
     agents.RegisterAgent(Agent.path, "NoInputNoOutput")
     agents.RequestDefaultAgent(Agent.path)
     profile = Profile(bus, Profile.path)
-    profiles = dbus.Interface(bus.get_object(BLUEZ, "/org/bluez"), "org.bluez.ProfileManager1")
+    profiles = dbus.Interface(bus.get_object(radio.owner, "/org/bluez"), "org.bluez.ProfileManager1")
     profiles.RegisterProfile(Profile.path, HID_UUID, {
         "ServiceRecord": SDP_RECORD, "Role": "server",
         "RequireAuthentication": False, "RequireAuthorization": False})
@@ -1038,15 +1047,15 @@ def run():
 
     def device_name(addr):
         try:
-            p = dbus.Interface(bus.get_object(BLUEZ, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
+            p = dbus.Interface(bus.get_object(radio.owner, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
             return str(p.Get(DEVICE_IFACE, "Alias"))
         except dbus.exceptions.DBusException:
             return addr
 
     def trust(addr):
         try:
-            p = dbus.Interface(bus.get_object(BLUEZ, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
-            if not p.Get(DEVICE_IFACE, "Trusted"):
+            p = dbus.Interface(bus.get_object(radio.owner, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
+            if not p.Get(DEVICE_IFACE, "Trusted") and radio.current():
                 p.Set(DEVICE_IFACE, "Trusted", True)
                 log("trusted", addr)
         except dbus.exceptions.DBusException as e:
@@ -1054,14 +1063,16 @@ def run():
 
     def paired(addr):
         try:
-            p = dbus.Interface(bus.get_object(BLUEZ, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
+            p = dbus.Interface(bus.get_object(radio.owner, f"{adapter_path}/dev_{addr.replace(':', '_')}"), PROP_IFACE)
             return bool(p.Get(DEVICE_IFACE, "Paired"))
         except dbus.exceptions.DBusException:
             return False
 
+    host_file = LAST_HOST + "-" + local_addr.replace(":", "")
+
     def last_host():
         try:
-            with open(LAST_HOST) as f:
+            with open(host_file if os.path.exists(host_file) else LAST_HOST) as f:
                 addr = f.read().strip()
             return addr if re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", addr) and paired(addr) else None
         except OSError:
@@ -1113,12 +1124,15 @@ def run():
         return False
 
     def on_connected(addr):
+        if not radio.current():
+            loop.quit()
+            return
         reconnect_stop()
         discoverable(False)
         trust(addr)
         try:
             os.makedirs(os.path.dirname(LAST_HOST), exist_ok=True)
-            with open(LAST_HOST, "w") as f:
+            with open(host_file, "w") as f:
                 f.write(addr + "\n")
         except OSError:
             pass
@@ -1136,20 +1150,12 @@ def run():
     # Clean-up (codebase audit 2026-10-30, H02): pairing is open while no Switch is connected,
     # but only a host that connected both HID channels is trusted (on_connected). Devices that
     # paired during the mode and never did are unpaired when it ends.
-    om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-
-    def devices():
-        try:
-            objs = om.GetManagedObjects()
-        except dbus.exceptions.DBusException:
-            return {}
-        return {str(p): ifs[DEVICE_IFACE] for p, ifs in objs.items()
-                if DEVICE_IFACE in ifs and str(p).startswith(adapter_path + "/")}
-
-    paired_before = {p for p, d in devices().items() if d.get("Paired")}
-
     def forget_strangers():
-        for path in strangers(devices(), paired_before):
+        if radio.before is None or not radio.current():
+            return
+        for path in strangers(radio.devices(), radio.before):
+            if not radio.accepts(path):
+                return
             try:
                 dbus.Interface(adapter, ADAPTER_IFACE).RemoveDevice(path)
                 log("unpaired (paired during the mode, never used it):", path)
@@ -1178,7 +1184,7 @@ def run():
     GLib.timeout_add_seconds(60, no_pad)
 
     def adapter_there():         # a USB adapter can be pulled out
-        if os.path.exists(f"{handtop_bluetooth.SYSFS}/{HCI}"):
+        if radio.current():
             return True
         log("the Bluetooth adapter is gone: stopping")
         loop.quit()
@@ -1195,10 +1201,11 @@ def run():
             step()
         except Exception as e:
             log("close:", e)
-    btmgmt("discov", "no")
+    if radio.current():
+        btmgmt("discov", "no")
     forget_strangers()
     for call in (lambda: profiles.UnregisterProfile(Profile.path), lambda: agents.UnregisterAgent(Agent.path),
-                 lambda: props.Set(ADAPTER_IFACE, "Alias", old_alias)):
+                 lambda: radio.restore(NAME, old_alias)):
         try:
             call()
         except dbus.exceptions.DBusException:
@@ -1208,6 +1215,8 @@ def run():
 
 def main():
     choose_adapter()
+    if not HCI:
+        return
     unblock_bt()
     identity(True)
     try:
@@ -1220,6 +1229,10 @@ if __name__ == "__main__":
     if os.geteuid() != 0:
         sys.exit("rg35xxh-switchbt: must run as root")
     if sys.argv[1:] == ["--restore"]:       # ExecStopPost: undo the identity after a crash
-        identity(False)
+        try:
+            identity(False)
+        finally:
+            handtop_bluetooth.controller_stopped(SOCKET, STATUS_SOCKET)
         sys.exit(0)
-    main()
+    with handtop_bluetooth.controller_started():
+        main()

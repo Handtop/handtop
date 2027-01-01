@@ -54,7 +54,7 @@ Everything is in `/var/lib/handtop-update/` unless noted. W = written by, R = re
 | `last-result.json` | `ok`, message, notes, `gen`, `final`, `migrated_from`, … | finish, boot-check | app, apply replay | written first, synced, before any cleanup |
 | `cleanup.json` | `plan`, `gen`, `ok`, `keep_plan` | `complete` | `finish_cleanup` | deletes only what still belongs to that plan and gen (#91, #104, #113) |
 | `cache/`, `lists/`, `prefs.d/` | the plan's archives, the frozen package lists, holds for a "new image needed" plan | download | apply | |
-| `previous/` | the kept release for going back: `manifest.json` (`release`, `complete`, packages with hashes, `for_plan`) + .debs | promote | recovery | the keyring is never in it |
+| `previous/` | the kept release for going back: `manifest.json` (`release`, `complete`, packages with hashes, `for_plan`) + .debs | promote, boot-check | status, recovery | the keyring is never in it |
 | `previous.next/` | the release staged at download for this plan | download | promote | becomes `previous/` only after the last check before the first change |
 | `previous.old/` | the release kept before the promotion | promote | settle, recovery | kept until the update settles: a failed update that didn't change Handtop goes back to it (#102) |
 | `previous.drop/` | a kept release being deleted | settle | repair | renamed first, deleted after: a cut never leaves neither |
@@ -170,7 +170,12 @@ How each part of an update ends when it's cut at each point.
 
 **Download and schedule (in the desktop).**
 
-- Nothing changes packages here. A cut leaves a partial `cache/` or `previous.next/`: download checks hashes and deletes damaged files, and schedule re-verifies everything.
+- Nothing changes packages here. A retry checks cached files and deletes damaged ones. Under the lock,
+  download refuses to replace a plan and clears abandoned `previous.next.tmp/` and `previous.next/`
+  before checking space. Cancel also drops both. The kept release in `previous/` stays in place.
+- For the installed release, match every requested package and version to apt's archive list. Require a
+  matching architecture, size and SHA-256 in the frozen indexes and a successful transfer. Verify every
+  file before renaming the staging directory. Schedule and apply recheck the hashes.
 - The `/system-update` link is created last, synced.
 
 **Maintenance boot (`cmd_apply`).**
@@ -205,6 +210,14 @@ How each part of an update ends when it's cut at each point.
 - another updater's marker is there;
 - nothing would change.
 
+**Backups from older workers.** A v0.6.5 manifest can contain a hash of a short download with readable
+control fields. Without `payloads_checked`, both tools check the hashes and stream each data member
+through `dpkg-deb --fsys-tarfile` to a discard sink with a timeout. This checks the saved bytes and
+decompression. It cannot restore the signed index used by the old worker. Boot-check records the result
+and verified sizes atomically under the lock. A failure is retried on request. A successful check lets
+read-only status use file sizes. Recovery still hashes the files before scheduling, and apply rechecks
+the files it will install before the first change.
+
 **Which release it goes back to.** If the newer kept release equals what's installed (an update failed before changing Handtop) and `previous.old/` is complete, it uses `previous.old/`. That swap happens only after all refusals (#110).
 
 **In the maintenance boot**, `install_recovery`:
@@ -213,12 +226,17 @@ How each part of an update ends when it's cut at each point.
 2. runs the live trial: dependencies, virtual names, Breaks / Conflicts, each kept package's Pre-Depends at install time (healthy packages only, versioned provides);
 3. recomputes the removals and compares them with the plan;
 4. checks that the kept packages the plan leaves alone are still at their kept version (#112);
-5. runs one time-budget check;
+5. checks the kept payloads and the remaining time budget;
 6. records the first change;
 7. `dpkg --configure -a` and the state check again;
 8. `dpkg --remove --force-depends --force-remove-reinstreq` of the added packages, first, because one may Break the older ones;
 9. `dpkg -i` of the kept files, then `--configure -a`, then `apt-get check`;
 10. verifies the **whole** kept release.
+
+**Audio on downgrade.** Debian 13 keeps obsolete conffiles. When going back to v0.6.5 or earlier,
+the outgoing `handtop-core` postrm removes only regular files matching the packaged SHA-256 for the two
+new mixer paths and WirePlumber fragments 51–56. This runs before dpkg records obsolete conffiles.
+Edited files and links stay. The next upgrade installs the missing defaults again.
 
 The first release with `handtop-profiles` can go back to v0.5.1. The projected trial and the live
 trial account for removing `handtop-profiles` because it is absent from the kept release. The old

@@ -127,25 +127,39 @@ def available(button, sticks):
 
 
 def button_actions(button, sticks):
-    # Without a stick of its own for it (0 or 1 stick) the scroll action needs to be reachable before
-    # scrolling when it is unbound.
-    return extras(button) + ([] if int(sticks) >= 2 else [SCROLL_MODIFIER]) + SIMPLE
+    # Even with two sticks, neither may scroll. Keep this choice reachable without scrolling.
+    return extras(button) + [SCROLL_MODIFIER] + SIMPLE
 
 
 def scroll_hint(values, sticks):
     """How to scroll with these controls, for the scroll test page."""
-    s, b = values.settings, values.bindings
-    roles = [s["stick_left"], s["stick_right"]][:int(sticks)]
-    if "scroll" in roles:
-        stick = "the stick" if int(sticks) < 2 else "either stick" if roles.count("scroll") == 2 \
-            else "the left stick" if roles[0] == "scroll" else "the right stick"
-        return f"use {stick} over either side"
-    hold = next((name for name in BUTTON_NAMES if b.get(name) == "scroll_modifier"), None)
-    if hold:
-        way = "the stick" if roles == ["pointer"] else "a stick" if "pointer" in roles else "the D-pad"
-        return f"hold {button_name(hold).split(' (')[0]} and use {way} over either side"
-    return "no stick or button scrolls now (Advanced › Sticks)" if roles else \
-        "no button scrolls now: give one Hold to scroll"
+    from .store import config
+    route = config.scroll_control(values.settings, values.bindings, int(sticks))
+    if not route:
+        return "no stick or button scrolls now (Advanced › Sticks)" if sticks else \
+            "no button scrolls now: give one Hold to scroll"
+    hold, usable = route
+    if not usable:
+        way = "the D-pad"
+    elif sticks == 1:
+        way = "the stick"
+    elif len(usable) == 2:
+        way = "either stick"
+    else:
+        way = "the left stick" if usable == [0] else "the right stick"
+    prefix = f"hold {button_name(hold).split(' (')[0]} and " if hold else ""
+    return f"{prefix}use {way} over either side"
+
+
+def swap_lock(locked):
+    """Which boot line prevents a swap, including actions dormant under the current jobs."""
+    for key in ("stick_left", "stick_right"):
+        if "settings." + key in locked:
+            return "settings", key
+    for key, _ in STICK_DIRS:
+        if "desktop." + key in locked:
+            return "desktop", key
+    return None
 
 
 def swap_sticks(values):

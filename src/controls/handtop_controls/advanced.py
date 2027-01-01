@@ -142,9 +142,7 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin, StickLightsMi
         for role_key, own in getattr(self, "own_actions", {}).items():
             own.set_visible(self.values.settings[role_key] == "actions")
         if hasattr(self, "swap_btn"):
-            # Greyed by whichever role the boot file sets.
-            self.lock_mark(self.swap_btn, "settings", next((k for k in self.own_actions if self.is_locked("settings", k)),
-                                                           "stick_left"))
+            self.lock_mark(self.swap_btn, *(A.swap_lock(self.locked) or ("settings", "stick_left")))
         if hasattr(self, "stick_view"):
             self.stick_view.queue_draw()                     # the roles are part of it
         self.adv_profile.set_text("Profile: " + (self.profile_combo.get_active_text() or "Default"))
@@ -317,8 +315,15 @@ class AdvancedMixin(ComboMacroMixin, LinksMixin, CalibrationMixin, StickLightsMi
                               "games get plain sticks. Changes here run 15 s on trial.", dim=True), False, False, 0)
 
     def _swap_sticks(self):
+        if self.busy:
+            return
+        # The boot file may have changed since this page opened.
+        _, cfg = store.effective()
+        if not cfg.app_settings or A.swap_lock(self.locked | cfg.locked):
+            self.refresh()
+            return
         new = A.swap_sticks(self.values)
-        if not self.busy and list(new.items()) != list(self.values.items()):
+        if list(new.items()) != list(self.values.items()):
             self.trial(new)
 
     def _sticks_watch(self):

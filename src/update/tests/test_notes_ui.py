@@ -349,7 +349,7 @@ def test_download_tick_uses_live_progress_and_keeps_second_phase(preview, monkey
     timer = Mock()
     monkeypatch.setattr(app.GLib, "timeout_add", timer)
     steps = Mock(side_effect=[None, ("plan", None), ("fetch", 40), ("fetch", 35), ("fetch", None), ("verify", None),
-                              ("keep", None), ("keep", 10), ("trial", None)])
+                              ("keep", None), ("keep", 10), ("trial", None), ("fetch", 98), ("keep", 4)])
     monkeypatch.setattr(worker, "progress", steps)
     monkeypatch.setattr(worker, "downloaded_mb", Mock(return_value=30))
     window._do_download()
@@ -357,7 +357,7 @@ def test_download_tick_uses_live_progress_and_keeps_second_phase(preview, monkey
     assert label.get_text() == "Preparing the download…" and bar.get_opacity() == 0
     _, tick = timer.call_args.args
     seen = []
-    for _ in range(9):
+    for _ in range(11):
         assert tick()
         seen.append((label.get_text(), round(bar.get_fraction(), 2) if bar.get_opacity() else None))
     assert seen == [
@@ -365,6 +365,8 @@ def test_download_tick_uses_live_progress_and_keeps_second_phase(preview, monkey
         ("Downloading… 40 %", 0.4), ("Downloading… 35 %", 0.4), ("Downloading… 30.0 MB of 50.0 MB", 0.6),
         ("Checking the downloaded files…", None), ("Keeping the current release, so that you can go back…", None),
         ("Downloading the current release, so that you can go back… 10 %", 0.1),
-        ("Checking that you can go back…", None)]
+        ("Checking that you can go back…", None), ("Downloading… 98 %", 0.98),
+        ("Downloading the current release, so that you can go back… 4 %", 0.04)]
+    worker.downloaded_mb.assert_called_once_with()
     window._main()
     assert not tick()

@@ -14,7 +14,7 @@ assert_rootfs
 # last release and before the next one (0.4.1+202611181930.gabc1234).
 # HANDTOP_RELEASE=1 (release builds, docs/release-checklist.md): HEAD must carry the tag, so the tested
 # packages are the released ones; a dev version (0.5.0+...) sorts above 0.5.0 (review 2026-11-26 #81).
-if git -C "$TOP" tag --points-at HEAD 2>/dev/null | grep -Fqx "v$RELEASE_VERSION"; then   # literal: dots aren't wildcards (#81); any of HEAD's tags (the pre-release's vX.Y.Z-test can sit on the same commit)
+if git -C "$TOP" tag --points-at HEAD 2>/dev/null | grep -Fx "v$RELEASE_VERSION" >/dev/null; then   # literal: dots aren't wildcards (#81); any of HEAD's tags (the pre-release's vX.Y.Z-test can sit on the same commit)
   PKG_VERSION="$RELEASE_VERSION"
 elif [ "${HANDTOP_RELEASE:-0}" = 1 ]; then
   die "HANDTOP_RELEASE=1 but HEAD is not tagged v$RELEASE_VERSION: tag the release commit first (git tag v$RELEASE_VERSION)"
@@ -39,10 +39,16 @@ done
 FFMPEG_PKGS="${HANDTOP_FFMPEG_PKGS:-$WORK/pkg-ffmpeg}"   # the test harnesses use their source build's
 ls "$FFMPEG_PKGS"/*.deb >/dev/null 2>&1 || die "no FFmpeg packages in $FFMPEG_PKGS (04c builds them)"
 for d in "$PKG_OUT"/*.deb "$FFMPEG_PKGS"/*.deb; do
-  echo "$(dpkg-deb -f "$d" Package Version Architecture | cut -d' ' -f2 | xargs) $(sha256sum < "$d" | cut -d' ' -f1)"
+  fields=$(dpkg-deb -f "$d" Package Version Architecture | cut -d' ' -f2 | xargs)
+  digest=$(sha256sum < "$d" | cut -d' ' -f1)
+  [[ $fields =~ ^[^[:space:]]+[[:space:]][^[:space:]]+[[:space:]][^[:space:]]+$ && $digest =~ ^[0-9a-f]{64}$ ]] \
+    || die "incomplete manifest entry for $d"
+  echo "$fields $digest"
 done > "$PKG_OUT/packages.txt"
 echo "packages $PKG_VERSION: $PKG_OUT/packages.txt ($(wc -l < "$PKG_OUT/packages.txt") packages)"
 chroot_mount
+# A stopped older run may have left another version in the install glob.
+[ ! -e "$ROOTFS/tmp/handtop-pkg" ] || safe_rm -r "$ROOTFS/tmp/handtop-pkg"
 mkdir -p "$ROOTFS/tmp/handtop-pkg"
 cp "$PKG_OUT"/handtop*.deb "$ROOTFS/tmp/handtop-pkg/"
 # Debian's own copy of each file Handtop diverts (diversions.txt) goes next to it as <path>.debian,
@@ -88,16 +94,19 @@ safe_rm -r "$ROOTFS/tmp/handtop-pkg"
 # (Not in its postinst: apt-mark can't run while dpkg holds its lock. Cards: handtop-update.)
 in_chroot "apt-mark unhold ffmpeg libavcodec61 libavdevice61 libavfilter10 libavformat61 libavutil59 libpostproc58 libswresample5 libswscale8 >/dev/null"
 [ -z "$(in_chroot "apt-mark showhold")" ] || die "packages still held: $(in_chroot "apt-mark showhold" | xargs)"
-in_chroot "dpkg-query -W 'handtop*'" | grep -q '^handtop\s' || die "the handtop metapackage is not installed"
+in_chroot "dpkg-query -W 'handtop*'" | grep '^handtop\s' >/dev/null || die "the handtop metapackage is not installed"
 in_chroot "dpkg-query -W 'handtop*'"
 while read -r m _; do
   case "$m" in ""|\#*) continue ;; esac
-  in_chroot "dpkg -S /usr/lib/modules/$KVER/$m" | grep -q "^handtop-modules-h700-$KVER:" || die "$m is not owned by the modules package"
+  in_chroot "dpkg -S /usr/lib/modules/$KVER/$m" | grep "^handtop-modules-h700-$KVER:" >/dev/null || die "$m is not owned by the modules package"
 done < "$TOP/build/pkg/modules.txt"
+python3 "$TOP/build/pkg/check-modules.py" "$ROOTFS" "$KVER" "$ROCKNIX_EX/boot/KERNEL"
 
 # Nothing classed as Handtop's may stay unowned (FFmpeg's files belong to its packages from 04c).
-left=$(for c in handtop-core handtop-desktop handtop-video handtop-keyring handtop-profiles; do python3 "$TOP/build/pkg/audit-unowned.py" "$ROOTFS" --list "$c"; done)
-[ -z "$left" ] || die "files still not owned by a package: $left"
+for c in handtop-core handtop-desktop handtop-video handtop-keyring handtop-profiles; do
+  left=$(python3 "$TOP/build/pkg/audit-unowned.py" "$ROOTFS" --list "$c")
+  [ -z "$left" ] || die "files still not owned by $c: $left"
+done
 
 # Test the installed compiler, headers, linker and libraries inside the finished arm64 rootfs.
 [ "$(in_chroot "dpkg-query -W -f='\${Status}' build-essential")" = 'install ok installed' ] ||

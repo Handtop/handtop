@@ -214,7 +214,8 @@ def pad_env(monkeypatch, tmp_path):
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(daemon, "HEARTBEAT", str(tmp_path / "heartbeat"))
-    monkeypatch.setattr(daemon, "time", types.SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None))
+    monkeypatch.setattr(daemon, "time", types.SimpleNamespace(
+        monotonic=lambda: next(clock), monotonic_ns=lambda: 0, sleep=lambda _: None))
     monkeypatch.setattr(daemon, "spawn", lambda *_: None)
     monkeypatch.setattr(daemon.config, "stamp", lambda: None)
     monkeypatch.setattr(daemon.config, "load_layers", daemon.config.Layered)
@@ -1294,22 +1295,24 @@ def test_stick_feed_only_while_the_app_asks(monkeypatch, tmp_path):
 
 def test_button_test_answers_each_request_once(monkeypatch, tmp_path):
     import json
-    import time
+    boot = [10.0]
+    monkeypatch.setattr(daemon.config, "trial_clock", lambda: boot[0])
     monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / name))
     want, feed = tmp_path / daemon.TEST_WANT, tmp_path / daemon.TEST_FEED
     d = daemon.Daemon.__new__(daemon.Daemon)
     d.core = daemon.Core()
-    d.test_id = d.test_written = None
+    d.test_id = d.test_written = d.macro = None
+    d.test_since = 0
     ran = []
     d._run = ran.extend
     d._test_check(0)
     assert not d.core.testing and not feed.exists()
-    want.write_text("one\n")
+    want.write_text("1 10.0\n")
     d._test_check(1)
     d.core.button("a", True, 1.5)
     d._test_write(1.5)
     data = json.loads(feed.read_text())
-    assert data["id"] == "one" and data["held"] == data["seen"] == ["a"] and data["left"] == 30
+    assert data["id"] == "1" and data["held"] == data["seen"] == ["a"] and data["left"] == 30
     assert ran == [] and data["lx"] == 0.0
     d.core.button("a", False, 1.6)
     d.core.tick(40)                                     # nobody pressed anything
@@ -1317,11 +1320,10 @@ def test_button_test_answers_each_request_once(monkeypatch, tmp_path):
     assert json.loads(feed.read_text())["ended"] == "idle"
     d._test_check(40.1)
     assert not d.core.testing                           # the same request doesn't start another
-    want.write_text("two\n")
+    want.write_text("2 10.0\n")
     d._test_check(41)
     assert d.core.testing
-    old = time.time() - 5                               # the app is gone
-    os.utime(want, (old, old))
+    boot[0] += 5                                       # the app is gone
     d._test_check(46)
     assert not d.core.testing and not feed.exists() and d.test_id is None
 
@@ -1330,9 +1332,11 @@ def test_button_test_ends_when_it_cannot_answer(monkeypatch, tmp_path):
     d = daemon.Daemon.__new__(daemon.Daemon)
     monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / name))
     d.core = daemon.Core()
-    d.test_id = d.test_written = None
+    d.test_id = d.test_written = d.macro = None
+    d.test_since = 0
     d._run = lambda actions: None
-    (tmp_path / daemon.TEST_WANT).write_text("one\n")
+    monkeypatch.setattr(daemon.config, "trial_clock", lambda: 10.0)
+    (tmp_path / daemon.TEST_WANT).write_text("1 10.0\n")
     d._test_check(0)
     monkeypatch.setattr(daemon, "runtime_flag", lambda name: str(tmp_path / "gone" / name))
     d._test_write(0.1)

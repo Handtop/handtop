@@ -46,6 +46,7 @@ ln -sfn "$SRC_WORK/rocknix" "$ROCKNIX_EX"
 # What 05 does with the overlay (the rootfs may be older than this checkout).
 rsync -a --chown=root:root --chmod=D755,F644 "$TOP/overlay/" "$ROOTFS/"
 chmod 755 "$ROOTFS"/usr/local/sbin/* "$ROOTFS"/usr/local/bin/*
+chmod 755 "$ROOTFS"/usr/lib/systemd/system-sleep/handtop-resumed
 chmod 0440 "$ROOTFS"/etc/sudoers.d/rg35xxh-*
 # The steps that install from src/ and changed since the finished build (its rootfs may be older):
 # without them the packages would lack generated files (build-debs.py refuses that).
@@ -183,7 +184,7 @@ for u in handtop-update-apply handtop-update-boot-check handtop-recovery; do
 done
 grep -qx "group:systemd-journal" "$ROOTFS/var/lib/handtop/units-enabled" && ok "systemd-journal group recorded once" \
   || bad "group:systemd-journal not in units-enabled"
-chroot "$ROOTFS" id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx systemd-journal && ok "$USER_NAME can read the system journal" \
+chroot "$ROOTFS" id -nG "$USER_NAME" | tr ' ' '\n' | grep -x systemd-journal >/dev/null && ok "$USER_NAME can read the system journal" \
   || bad "$USER_NAME is not in systemd-journal"
 hu download >/dev/null 2>&1 && bad "download without a check" || ok "download needs a check first"
 

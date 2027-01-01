@@ -1,16 +1,14 @@
 """The Sound window. A tab each for the output, the microphone and the apps that are playing.
 
-It follows PipeWire through one `pw-dump --monitor` while it is open. Changes go through wpctl in one
-worker thread, so a slow PipeWire never blocks the window."""
+It follows PipeWire through one `pw-dump --monitor` while it is open. Changes go through wpctl off
+the GTK thread. Switching outputs can take a while and must leave Mute available."""
 import argparse
 import logging
 import os
 import subprocess
 import sys
-import tempfile
-from threading import Condition, Thread
+from threading import Condition, Event, Thread
 import time
-import wave
 
 import gi
 
@@ -96,10 +94,11 @@ class Worker:
 class Volume(Gtk.Box):
     """A slider with its percentage and a mute button."""
 
-    def __init__(self, on_volume, on_mute, what):
+    def __init__(self, change, what):
         super().__init__(spacing=8)
         self.filling = False
-        self.on_volume, self.on_mute = on_volume, on_mute
+        self.change = change
+        self.item = self.graph = self.request = None
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
         self.scale.set_draw_value(False)
         self.scale.set_hexpand(True)
@@ -115,7 +114,7 @@ class Volume(Gtk.Box):
         self.pack_start(self.scale, True, True, 0)
         self.pack_start(self.percent, False, False, 0)
         self.pack_start(self.mute, False, False, 0)
-        self.held = 0                                     # when it was last moved here
+        self.held = 0                                     # timer while the pointer has the slider
         self._widen(self.mute)
 
     def _widen(self, button):
@@ -124,14 +123,37 @@ class Volume(Gtk.Box):
         if button.get_size_request()[0] != width:
             button.set_size_request(width, -1)
 
-    def show(self, volume, muted):
-        self.filling = True
-        # Our own change comes back a moment later; don't pull the slider away from the pointer.
-        if GLib.get_monotonic_time() - self.held > 700000:
-            self.scale.set_value(round(volume * 100))
-        self.muted = muted
-        self._text()
-        self.filling = False
+    def show(self, item, graph):
+        if graph is not self.graph or not item or not self.item or item.target != self.item.target:
+            self.request = None
+            self._release()
+        self.item, self.graph = item, graph
+        if item:
+            self.filling = True
+            if not self.held:
+                self.scale.set_value(round(item.volume * 100))
+            self.muted = item.muted
+            self._text()
+            self.filling = False
+
+    def _release(self):
+        if self.held:
+            GLib.source_remove(self.held)
+            self.held = 0
+
+    def _settled(self):
+        # A change missed while dragging may be the last one PipeWire sends.
+        self.held = 0
+        self.show(self.item, self.graph)
+        return GLib.SOURCE_REMOVE
+
+    def finished(self, request, ok):
+        if self.request is request:
+            self.request = None
+            if not ok:
+                self._release()
+                self.show(self.item, self.graph)
+        return GLib.SOURCE_REMOVE
 
     def _text(self):
         self.percent.set_text("Muted" if self.muted else f"{round(self.scale.get_value())} %")
@@ -143,15 +165,15 @@ class Volume(Gtk.Box):
 
     def _moved(self, scale):
         if not self.filling:
-            self.held = GLib.get_monotonic_time()
-            self.on_volume(scale.get_value() / 100)
-            if self.muted:                                # as on a phone: moving it unmutes
-                self._set_muted(False)
+            self._release()
+            self.held = GLib.timeout_add(700, self._settled)
+            self.change(self, scale.get_value() / 100, False if self.muted else None)
+            self.muted = False
         self._text()
 
     def _set_muted(self, muted):
         self.muted = muted
-        self.on_mute(muted)
+        self.change(self, None, muted)
         self._text()
 
 
@@ -188,6 +210,10 @@ class App:
         self.circling = False
         self.capture = self.listening = None              # what the level bars are fed from
         self.worker = Worker()
+        self.switcher = self.choice_display = None
+        self.switch_timeout = 0
+        self.cancel = Event()
+        self.test_output = self.test_input = None
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
@@ -279,7 +305,7 @@ class App:
         icon.set_valign(Gtk.Align.START)
         self.notice.pack_start(icon, False, False, 0)
         self.notice.pack_start(text, True, True, 0)
-        self.volume = Volume(self._output_volume, self._output_mute, "the output")
+        self.volume = Volume(self._change, "the output")
         self.test = Gtk.Button(label="Left, right")
         self.test.connect("clicked", self._test_output)
         self.around = Gtk.Button(label="Around you")
@@ -308,7 +334,7 @@ class App:
 
     def _microphone_page(self):
         self.microphones = self._list(self._pick_microphone)
-        self.gain = Volume(self._microphone_volume, self._microphone_mute, "the microphone")
+        self.gain = Volume(self._change, "the microphone")
         self.meter = Meter()
         self.record = Gtk.Button(label="Test")
         self.record.connect("clicked", self._test_microphone)
@@ -389,8 +415,13 @@ class App:
     def _fill(self, outputs, microphones, apps, autoswitch, mono=False, recording=()):
         self.output = next((o for o in outputs if o.active), None)
         self.microphone = next((m for m in microphones if m.active), None)
+        if self.testing:
+            self._check_test()
         if self.output and self.output.key == self.choosing:
-            self.choosing = None
+            display, wanted = self.choice_display, self.choosing == "display"
+            self._end_switch()
+            if display and display == self.display:
+                self.worker.add("remember", lambda: displays.connected() == display and displays.remember(display[0], wanted))
         self._fill_list(self.outputs, outputs, lambda o: ICONS[o.kind])
         self.volume_card.set_visible(bool(outputs))
         self.volume_card.set_sensitive(self.output is not None)     # none in use: only for a moment
@@ -402,7 +433,10 @@ class App:
                                 "Turn Mono sound on and off to hear the difference." if self.circling else
                                 "Around you: footsteps circle you. Best with headphones.")
         # The handheld's only speaker always plays both sides mixed; your own setting stays for the rest.
-        single = self.speakers == 1 and self.output is not None and self.output.kind == "speaker"
+        # Locked only once WirePlumber says the mix is there.
+        single = (self.speakers == 1 and self.output is not None and self.output.kind == "speaker"
+                  and (bool(self.preview) or all(self.graph.metadata("sm-settings", key) is True
+                                                 for key in ("handtop.one-speaker", "handtop.speaker-mixed"))))
         self.one_speaker.set_visible(single and not silent)
         self.test_note.set_visible(not self.one_speaker.get_visible())
         self.mono_note.set_text("This handheld has one speaker" if single else
@@ -410,8 +444,7 @@ class App:
         self.mono.set_sensitive(not single)
         with self.mono.handler_block(self.mono_changed):
             self.mono.set_active(mono or single)
-        if self.output:
-            self.volume.show(self.output.volume, self.output.muted)
+        self.volume.show(self.output, self.graph)
         if self.output and self.output.key == self.failed.key:
             self.failed = NOTHING                         # it worked after all
         note = ("No sound output found. Restart the handheld if this stays." if not outputs else
@@ -428,27 +461,31 @@ class App:
         # With the switch below off, a Bluetooth headset never gets to call mode: only silence.
         off = bool(self.microphone and self.microphone.kind == "bluetooth" and not autoswitch)
         mute = bool(self.microphone and (self.microphone.muted or self.microphone.volume == 0))
-        self.record.set_sensitive(self.microphone is not None and not self.testing and not (off or mute or silent))
+        self.record.set_sensitive(self.microphone is not None and self.output is not None
+                                  and not self.testing and not (off or mute or silent))
         self.gain.set_sensitive(self.microphone is not None)
-        if self.microphone:
-            self.gain.show(self.microphone.volume, self.microphone.muted)
+        self.gain.show(self.microphone, self.graph)
         if not self.testing:
             self._microphone_text("Turn on the headset's microphone below first." if off else
                                   "Turn the microphone on above first." if mute else
-                                  "Turn the sound on in Output first, to hear the recording." if silent else
+                                  "Turn the sound on in Output first, to hear the recording." if silent or not self.output else
                                   f"Records {RECORD_SECONDS} seconds, then plays them back. Nothing is kept.")
-        self.headset_card.set_visible(any(m.kind == "bluetooth" for m in microphones))
+        # With autoswitch off, reconnecting in music mode creates no microphone node.
+        self.headset_card.set_visible(not autoswitch or any(m.kind == "bluetooth" for m in microphones)
+                                      or state.has_headset(self.graph))
         with self.switch.handler_block(self.switch_changed):
             self.switch.set_active(autoswitch)
 
         for key in [k for k in self.app_rows if k not in {a.key for a in apps}]:
-            self.app_rows.pop(key)[0].destroy()
+            row, _, volume = self.app_rows.pop(key)
+            volume.show(None, self.graph)
+            row.destroy()
         for app in apps:
             if app.key not in self.app_rows:
                 self.app_rows[app.key] = self._app_row(app)
             _row, name, volume = self.app_rows[app.key]
             name.set_text(app.name)
-            volume.show(app.volume, app.muted)
+            volume.show(app, self.graph)
         self.no_apps.set_visible(not apps)
         self.apps_card.set_visible(bool(apps))
         self._listen()
@@ -459,8 +496,7 @@ class App:
         name.set_ellipsize(Pango.EllipsizeMode.END)
         name.set_size_request(120, -1)
         name.set_max_width_chars(16)
-        volume = Volume(lambda v: self._job(f"v{app.node}", state.set_volume, app.node, v),
-                        lambda m: self._job(f"m{app.node}", state.set_mute, app.node, m), app.name)
+        volume = Volume(self._change, app.name)
         row.pack_start(name, False, False, 0)
         row.pack_start(volume, True, True, 0)
         self.apps.pack_start(row, False, False, 0)
@@ -479,13 +515,14 @@ class App:
         microphone = self.microphone
         wanted = (microphone is not None and not microphone.muted and self.window.is_active()
                   and self.tabs.get_current_page() == 1
-                  and (microphone.kind != "bluetooth" or state.recording(self.graph)))
-        node = microphone.node if wanted else None
-        if node != self.listening:
+                  and (microphone.kind != "bluetooth" or
+                       (state.autoswitch(self.graph) and state.recording(self.graph, microphone.node))))
+        serial = microphone.serial if wanted else None
+        if serial != self.listening:
             self._stop_listening()
-            if node is not None:
-                self.listening = node
-                self.capture = level.Capture(node, lambda v: GLib.idle_add(self._level, node, v))
+            if serial is not None:
+                self.listening = serial
+                self.capture = level.Capture(serial, lambda v: GLib.idle_add(self._level, serial, v))
         return GLib.SOURCE_REMOVE
 
     def _stop_listening(self):
@@ -495,8 +532,8 @@ class App:
             self.capture = None
         self.meter.set(0.0)
 
-    def _level(self, node, value):
-        if not self.closed and (self.testing or node == self.listening):
+    def _level(self, serial, value):
+        if not self.closed and (self.testing or serial == self.listening):
             self.meter.set(value)
         return GLib.SOURCE_REMOVE
 
@@ -527,7 +564,7 @@ class App:
         except OSError:
             data = b""
         if not data:
-            self.monitor.wait()
+            level.stop_process(self.monitor)
             if not self.closed:
                 self.graph = state.Graph()
                 self._refresh()
@@ -554,6 +591,8 @@ class App:
         display = displays.connected()
         display = display if display and display[2] else None
         if display != self.display:
+            if self.testing and self.test_output.kind == "display":
+                self._stop_playing()
             self.display = display
             self._refresh()
         return GLib.SOURCE_CONTINUE
@@ -566,23 +605,38 @@ class App:
     def _pick_output(self, item):
         if item.active or self.preview:
             return
+        self._end_switch()
         self.choosing, self.failed = item.key, NOTHING
-        display = self.display
+        self.choice_display = display = self.display
+        deadline = time.monotonic() + 4
+        self.switch_timeout = timer = GLib.timeout_add(4000, self._switched, item)
 
         def switch():
+            if self.closed or timer != self.switch_timeout or time.monotonic() >= deadline:
+                return
             if item.key == "display":
-                done = displays.turn_on()
+                done = display is not None and display == self.display and displays.turn_on(key=display[0])
             else:
                 done = state.set_default(item.node)
-            if done and display:                          # what you last chose with this display there
-                displays.remember(display[0], item.key == "display")
-            GLib.timeout_add(100 if not done else 4000, self._switched, item)
-        self.worker.add("default", switch)
+            if not done:
+                GLib.idle_add(self._switched, item, timer)
+        if self.switcher is None:
+            self.switcher = Worker()                       # keep Mute independent of HDMI polling
+        self.switcher.add("default", switch)
         self._refresh()
 
-    def _switched(self, item):
+    def _end_switch(self):
+        if self.switch_timeout:
+            GLib.source_remove(self.switch_timeout)
+            self.switch_timeout = 0
+        self.choosing = self.choice_display = None
+
+    def _switched(self, item, timer=None):
+        if timer is not None and self.switch_timeout != timer:
+            return GLib.SOURCE_REMOVE
         if self.choosing == item.key and not self.closed:    # it never became the one in use
-            self.choosing, self.failed = None, item
+            self._end_switch()
+            self.failed = item
             self._refresh()
         return GLib.SOURCE_REMOVE
 
@@ -590,17 +644,46 @@ class App:
         if not item.active:
             self._job("source", state.set_default, item.node)
 
-    def _output_volume(self, volume):
-        self._job("volume", state.set_volume, self.output.node, volume)
+    def _change(self, control, volume, muted):
+        if self.preview or not control.item:
+            return
+        item, graph, display = control.item, self.graph, self.display
+        # Coalesce the whole gesture. Later steps of a drag must keep its first unmute.
+        if control.request:
+            old_volume, old_mute = control.request
+            if volume is None:
+                volume = old_volume
+            if muted is None:
+                muted = old_mute
+        control.request = request = (volume, muted)
 
-    def _output_mute(self, muted):
-        self._job("mute", state.set_mute, self.output.node, muted)
+        def current():
+            if self.closed or self.graph is not graph or control.request is not request or item.serial is None:
+                return False
+            # The window redraws in batches. Check even changes that haven't been drawn yet.
+            snapshot = state.Graph()
+            snapshot.objects = graph.objects.copy()
+            if control is self.volume:
+                if item.kind == "display" and display != self.display:
+                    return False
+                items = state.outputs(snapshot, display and display[1])
+            elif control is self.gain:
+                items = state.microphones(snapshot)
+            else:
+                items = state.apps(snapshot)
+            return any(i.target == item.target and (i.active or i.kind == "app") for i in items)
 
-    def _microphone_volume(self, volume):
-        self._job("gain", state.set_volume, self.microphone.node, volume)
-
-    def _microphone_mute(self, muted):
-        self._job("micmute", state.set_mute, self.microphone.node, muted)
+        def write():
+            ok = False
+            try:
+                if muted is True and not (current() and state.set_mute(item.node, True)):
+                    return
+                if volume is not None and not (current() and state.set_volume(item.node, volume)):
+                    return
+                ok = muted is not False or (current() and state.set_mute(item.node, False))
+            finally:
+                GLib.idle_add(control.finished, request, ok)
+        self.worker.add(id(control), write)
 
     def _autoswitch(self, button, _property):
         self._job("autoswitch", state.set_setting, state.AUTOSWITCH, button.get_active())
@@ -618,22 +701,52 @@ class App:
             logging.warning("%s: %s", command[0], e)
 
     # ---- tests -----------------------------------------------------------------------------------
-    def _play(self, path, node=None, side=None):
-        options = ["--target", str(node)] if node is not None else []
-        if side:
-            options += ["--channel-map", side]
-        self.player = subprocess.Popen(["pw-play", *options, "-P", state.OUR_STREAM, path],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            self.player.wait(20)
-        finally:
+    def _headset_test(self):
+        # Only recording on the listening headset can replace its output twice during a test.
+        mic = self.test_input
+        return (mic and mic.kind == self.test_output.kind == "bluetooth"
+                and mic.card is not None and mic.card == self.test_output.card)
+
+    def _check_test(self):
+        mic = self.test_input
+        if mic and (not self.microphone or mic.target != self.microphone.target):
+            self._stop_playing()
+        elif not self._headset_test() and (not self.output or self.test_output.target != self.output.target):
             self._stop_playing()
 
-    def _stop_playing(self):
-        if self.player and self.player.poll() is None:
-            self.player.terminate()
+    def _play(self, path, side=None, sound=None):
+        if self.cancel.is_set() or not self.test_output.serial:
+            return
+        options = ["--target", str(self.test_output.serial)]
+        if side:
+            options += ["--channel-map", side]
+        if sound is not None:
+            options += level.RAW
+        player = subprocess.Popen(["pw-play", *options, "-P", state.OUR_STREAM, path],
+                                  stdin=subprocess.PIPE if sound is not None else subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.player = player
+        try:
+            # Stop may have arrived inside Popen, before it could see this child.
+            if not self.cancel.is_set():
+                if sound is None:
+                    player.wait(20)
+                else:
+                    player.communicate(input=sound, timeout=20)
+        finally:
+            level.stop_process(player)
 
-    def _run_test(self, work):
+    def _stop_playing(self):
+        self.cancel.set()
+        player = self.player
+        if player and player.poll() is None:
+            player.terminate()
+
+    def _run_test(self, work, microphone=None):
+        self._stop_listening()
+        self.cancel.clear()
+        self.player = None
+        self.test_output, self.test_input = self.output, microphone
         self.testing = True
         self.test.set_sensitive(False)
         self.around.set_sensitive(self.circling)
@@ -641,23 +754,27 @@ class App:
 
         def finished():
             self.testing = self.circling = False
-            self._refresh()
+            if self.closed:
+                self.loop.quit()
+            else:
+                self._refresh()
             return GLib.SOURCE_REMOVE
 
         def run():
             try:
-                work()
+                if not self.cancel.is_set():
+                    work()
             except (OSError, subprocess.SubprocessError) as e:
                 logging.warning("test: %s", e)
-            GLib.idle_add(finished)
+            finally:
+                GLib.idle_add(finished)
         Thread(target=run, daemon=True).start()
 
     def _test_output(self, _button):
         """A voice says "front left", then "front right"."""
-        if self.preview or not self.output:
+        if self.preview or not self.output or self.testing:
             return
-        node = self.output.node
-        self._run_test(lambda: [self._play(voice, node, side) for voice, side in VOICES])
+        self._run_test(lambda: [self._play(voice, side) for voice, side in VOICES])
 
     def _test_around(self, _button):
         """Footsteps that circle the listener. Mono can be switched while it plays: then it stays in the
@@ -665,20 +782,18 @@ class App:
         if self.circling:
             self._stop_playing()
         elif not self.preview and self.output and not self.testing:
-            node = self.output.node
             self.circling = True
-            self._run_test(lambda: self._play(AROUND, node))
+            self._run_test(lambda: self._play(AROUND))
             self._refresh()
 
     def _test_microphone(self, _button):
-        """Record a few seconds, then play them back. The recording is never kept."""
-        if self.preview or not self.microphone or not self.output:
+        """Record a few seconds and play them back through a pipe. Nothing is written to disk."""
+        if self.preview or self.testing or not self.microphone or not self.microphone.serial or not self.output:
             return
-        microphone, bluetooth = self.microphone.node, self.microphone.kind == "bluetooth"
-        self._stop_listening()
+        microphone, bluetooth = self.microphone.serial, self.microphone.kind == "bluetooth"
 
         def say(text):
-            GLib.idle_add(lambda: self.closed or self._microphone_text(text))
+            GLib.idle_add(lambda: not self.closed and self._microphone_text(text))
 
         def work():
             # A Bluetooth headset first has to change to call mode.
@@ -686,27 +801,27 @@ class App:
             capture = level.Capture(microphone, lambda v: GLib.idle_add(self._level, microphone, v), keep=True)
             try:
                 if bluetooth:
-                    time.sleep(3)
+                    if self.cancel.wait(3):
+                        return
                     capture.forget()
                     say("Speak now…")
-                time.sleep(RECORD_SECONDS)
+                if self.cancel.wait(RECORD_SECONDS):
+                    return
             finally:
                 capture.stop()
-            GLib.idle_add(lambda: self.closed or self.meter.set(0.0))
+            GLib.idle_add(lambda: not self.closed and self.meter.set(0.0))
             say("Playing it back…")
-            if bluetooth:
-                time.sleep(3.5)                           # back to music mode
-            fd, path = tempfile.mkstemp(suffix=".wav", dir=GLib.get_user_runtime_dir())
-            try:
-                with os.fdopen(fd, "wb") as f, wave.open(f, "wb") as w:
-                    w.setnchannels(1)
-                    w.setsampwidth(2)
-                    w.setframerate(level.RATE)
-                    w.writeframes(capture.sound())
-                self._play(path)
-            finally:
-                os.unlink(path)
-        self._run_test(work)
+            if bluetooth and self.cancel.wait(3.5):        # back to music mode
+                return
+            output = self.output
+            if not output or output.muted or output.volume == 0:
+                return
+            if self._headset_test() and output.card == self.test_output.card and output.kind == "bluetooth":
+                self.test_output = output
+            self.test_input = None
+            if output.target == self.test_output.target:
+                self._play("-", sound=capture.sound())
+        self._run_test(work, self.microphone)
 
     # ---- window ----------------------------------------------------------------------------------
     def _key(self, _window, event):
@@ -716,13 +831,20 @@ class App:
         return False
 
     def _closed(self, _window):
+        if self.closed:
+            return
         self.closed = True
+        self._end_switch()
+        if not self.preview:
+            GLib.source_remove(self.timer)
+        for control in [self.volume, self.gain, *(row[2] for row in self.app_rows.values())]:
+            control.show(None, self.graph)
         self._stop_playing()
         if self.capture:
             self.capture.stop()
-        if self.monitor and self.monitor.poll() is None:
-            self.monitor.terminate()
-        self.loop.quit()
+        level.stop_process(self.monitor)
+        if not self.testing:                             # otherwise finished() quits after reaping
+            self.loop.quit()
 
 
 def sample(name):

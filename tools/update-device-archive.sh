@@ -25,6 +25,7 @@ rsync -aHAXx --delete --numeric-ids "$SRC_WORK/rootfs/" "$ROOTFS/"
 ln -sfn "$SRC_WORK/rocknix" "$ROCKNIX_EX"
 rsync -a --chown=root:root --chmod=D755,F644 "$TOP/overlay/" "$ROOTFS/"
 chmod 755 "$ROOTFS"/usr/local/sbin/* "$ROOTFS"/usr/local/bin/*
+chmod 755 "$ROOTFS"/usr/lib/systemd/system-sleep/handtop-resumed
 chmod 0440 "$ROOTFS"/etc/sudoers.d/rg35xxh-*
 # Reinstall the theme system and its icons, Update, Date & time and Doom from this checkout.
 "$TOP/build/07d-theme.sh" >/dev/null

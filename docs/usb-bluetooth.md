@@ -10,7 +10,7 @@ Why use one: the built-in chip does Bluetooth and Wi-Fi with the same radio, and
 
 - **Which port:** on the RG35XX H the **left** USB-C port; the other models have one USB-C port, which doesn't charge while an adapter is plugged in. Adapters with a normal USB plug need a USB-C to USB-A adapter (OTG).
 - **"Nothing happens":** turn the USB-C plug over and try again, then try another USB-C to USB-A adapter. Some are wired for one direction only.
-- **Picking it:** open Bluetooth Manager (tap the taskbar icon) and choose it in the **Adapter** menu. The built-in one has the handheld's name ("RG35XX H"), a USB one "RG35XX H (USB)", a second one "RG35XX H (USB 2)". Each keeps its own pairings: pair your headphones again with the USB adapter. Turn the built-in one off there if you don't need it; Handtop remembers that for each adapter.
+- **Picking it:** plug the adapter in before opening Bluetooth Manager (tap the taskbar icon). Choose the device list by name in the **Adapter** menu. Check the name again after a restart or replug. The built-in one has the handheld's name ("RG35XX H"), a USB one "RG35XX H (USB)", a second one "RG35XX H (USB 2)". Each keeps its own pairings: pair your headphones again with the USB adapter. The toolbar switch controls Bluetooth on all adapters. If only some are on, opening Bluetooth Manager can switch them all off. Use the switch to turn them back on.
 - **As a game controller:** External Controller has a list of the adapters in its Bluetooth card ([apps/external-controller.md](apps/external-controller.md#which-bluetooth-adapter)).
 
 Which chip an adapter has: `lsusb` in Terminal shows its ID (`0bda:c820`) and usually the chip's maker. Sellers change the chip without changing the name, so the same product can have another one.
@@ -34,7 +34,7 @@ Which chip an adapter has: `lsusb` in Terminal shows its ID (`0bda:c820`) and us
 
 ## How it works
 
-- `build/06i-usb-bluetooth.sh` builds the kernel's own `btusb` and its helpers, unchanged, against ROCKNIX's kernel, which has only the built-in chip's ([kernel.md](kernel.md#btusbko-added)). udev loads them when an adapter is plugged in.
+- `build/06i-usb-bluetooth.sh` builds `btusb` and its helpers from ROCKNIX's patched Linux sources against ROCKNIX's kernel, which has only the built-in chip's ([kernel.md](kernel.md#btusbko-added)). udev loads them when an adapter is plugged in.
 - **No USB sleep.** The driver can put an idle adapter to sleep. An RTL8761BU then didn't answer the next command: the search failed and the adapter was reset, every time. So that option is off (`config.txt`), and an adapter uses a little more battery while it is plugged in. Awake, the same adapter did 60 searches in a row without an error.
 - Realtek's chips load a firmware file at the start. The files in `build/kernel/usb-bluetooth/firmware.txt` come out of Debian's `firmware-realtek` and go to `/usr/lib/firmware/<kernel>/`. The kernel looks there first, so Debian's `firmware-*` packages can still be installed. The licence is in `licenses/` beside them. The built-in chip keeps ROCKNIX's firmware.
 - Both are part of `handtop-modules-h700-<kernel>`, so an update brings them (about 1.4 MB on the card, 0.5 MB in the download).

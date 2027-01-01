@@ -18,7 +18,9 @@ local QUIET, FULL = 0.064, 1.0                 -- 40 % and 100 % on the cubic sc
 local RUN_OUT, STEP = 150, 30                  -- ms
 
 local cards = {}         -- the handheld's own card, by device name: { route = active one, target = ... }
-local headsets = {}      -- by device name: { route, volume, mute, switching }
+local headsets = {}      -- the current selection, by device name
+local state = State ("handtop-headsets")
+local saved = state:load ()
 
 local function average (volumes)
   local sum, count = 0, 0
@@ -46,12 +48,59 @@ local function set_route (device, id, target, muted, save)
   })
 end
 
-local function active_output (device)
+local function active_output (device, target)
   for p in device:iterate_params ("Route") do
     local route = cutils.parseParam (p, "Route")
-    if route and route.direction == "Output" then
-      return route.name
+    if route and route.direction == "Output" and route.name == target.name
+        and route.index == target.index and route.device == target.id and route.props then
+      return route.props.properties, route.save
     end
+  end
+end
+
+-- Keep the stereo balance even in a mono call. A change there scales both channels
+-- together on return. A zero level mustn't erase which side was silent.
+local function headset_values (pair, route)
+  if route:match ("%-hf%-output$") then return { pair.level }, pair.mute end
+  local old = average (pair.volumes)
+  if old == pair.level then return pair.volumes, pair.mute, pair.map end
+  local volumes = {}
+  for i, volume in ipairs (pair.volumes) do
+    volumes [i] = old > 0 and math.min (volume * pair.level / old, math.max (1, pair.level)) or pair.level
+  end
+  return volumes, pair.mute, pair.map
+end
+
+local function load_pair (name)
+  if not saved [name] then return end
+  local ok, pair = pcall (function () return Json.Raw (saved [name]):parse () end)
+  if not ok or type (pair) ~= "table" or type (pair.mute) ~= "boolean"
+      or type (pair.level) ~= "number" or pair.level < 0 or pair.level >= math.huge
+      or type (pair.volumes) ~= "table" or #pair.volumes == 0 then return end
+  if pair.map and (type (pair.map) ~= "table" or #pair.map ~= #pair.volumes) then return end
+  for i, v in ipairs (pair.volumes) do
+    if type (v) ~= "number" or v < 0 or v >= math.huge
+        or (pair.map and type (pair.map [i]) ~= "string") then return end
+  end
+  return pair
+end
+
+local function remember (name, headset, props)
+  local level = average (props.channelVolumes)
+  if not level or props.mute == nil then return end
+  local pair = headset.pair
+  pair.level, pair.mute = level, props.mute
+  if #props.channelVolumes > 1 and level > 0 then
+    pair.volumes = props.channelVolumes
+    pair.map = props.channelMap or pair.map
+    if pair.map and #pair.map ~= #pair.volumes then pair.map = nil end
+  end
+  local json = Json.Object { level = level, mute = pair.mute, volumes = Json.Array (pair.volumes),
+      map = pair.map and Json.Array (pair.map) }:to_string ()
+  if saved [name] ~= json then
+    saved [name] = json
+    -- A restart during a call must not recover the older music level.
+    if not state:save (saved) then log:notice ("could not save headset volume") end
   end
 end
 
@@ -74,31 +123,37 @@ end
 -- The handheld's own output changes: muted before and meanwhile, then as it should be.
 local function change_quietly (device, id, name, target)
   local card = cards [name]
-  if card.target then                          -- on its way already; WirePlumber asks twice
-    if card.target.index ~= target.index then
-      card.target = target
-      set_route (device, id, target, true, false)
-    end
+  target.id = tonumber (id)
+  if card.target and card.target.index == target.index and card.target.id == target.id
+      and card.target.name == target.name then  -- WirePlumber asks twice
     return
   end
   card.target = target
   mute_now (device)
   set_route (device, id, target, true, false)
 
-  local waited, since = 0, nil
+  local waited = 0
   local function check ()
+    if cards [name] ~= card or card.target ~= target then return end
     waited = waited + STEP
     -- The switch itself takes up to 0.7 s, and everything here waits for it. Count from its end.
-    since = since or (active_output (device) == card.target.name and waited) or nil
-    if (not since or waited - since < RUN_OUT) and waited < 3000 then
-      Core.timeout_add (STEP, function () check (); return false end)
-      return
+    local props = active_output (device, target)
+    if props and props.mute then
+      target.since = target.since or waited
+    else
+      target.since = nil
     end
-    local last = card.target
-    card.target = nil
-    card.route = last.name
-    log:notice (last.name .. ": " .. (last.mute and "muted" or "on"))
-    set_route (device, id, last, last.mute, last.save)
+    if target.since and waited - target.since >= RUN_OUT then
+      card.target, card.route = nil, target.name
+      log:notice (target.name .. ": " .. (target.mute and "muted" or "on"))
+      set_route (device, id, target, target.mute, target.save)
+    elseif waited >= 3000 then
+      card.target, card.route = nil, false     -- the next selection must also switch quietly
+      if not props or not props.mute then mute_now (device) end
+      log:notice ("output change unconfirmed, leaving it muted")
+    else
+      Core.timeout_add (STEP, function () check (); return false end)
+    end
   end
   Core.timeout_add (STEP, function () check (); return false end)
 end
@@ -131,19 +186,30 @@ SimpleEventHook {
           volumes = { loud and FULL or QUIET }
         end
         if bluetooth then
-          local headset = headsets [name]
-          -- Also in the second round, or its own saved volume comes back.
-          if headset and headset.volume and (headset.switching or headset.route ~= route_info.name) then
-            log:notice (route_info.name .. ": keeps the headset's volume")
-            volumes, mute = { headset.volume }, headset.mute
+          local pair = headsets [name] and headsets [name].pair or load_pair (name)
+          if not pair then
+            pair = { level = average (volumes), mute = mute, volumes = volumes, map = wanted.channelMap }
+          elseif #pair.volumes == 1 and #volumes > 1 then
+            -- A call was the first mode we saw. Music can already have a saved balance.
+            pair.volumes, pair.map = volumes, wanted.channelMap
           end
-          headsets [name] = { route = route_info.name, volume = average (volumes), mute = mute,
-                              switching = true }
-          local this = headsets [name]
-          Core.timeout_add (1500, function () this.switching = false; return false end)
+          local this = { name = route_info.name, index = route_info.index, id = tonumber (id),
+                         serial = props ["object.serial"], pair = pair }
+          headsets [name] = this
+          volumes, mute, wanted.channelMap = headset_values (pair, this.name)
+          Core.timeout_add (1500, function ()
+            if headsets [name] == this then
+              local live = active_output (device, this)
+              if live then remember (name, this, live) end
+            end
+            return false
+          end)
         end
-        local card = cards [name] or {}
-        if own and card.route and (card.target or card.route ~= route_info.name) then
+        local card = cards [name]
+        if own and (not card or card.serial ~= props ["object.serial"]) then
+          card = { serial = props ["object.serial"] }
+        end
+        if own and card.route ~= nil and (card.target or card.route ~= route_info.name) then
           change_quietly (device, id, name, { index = route_info.index, name = route_info.name,
               volumes = volumes, mute = mute, save = route_info.save })
           goto next
@@ -167,7 +233,7 @@ SimpleEventHook {
 -- Remember what you set, in either mode of a headset.
 SimpleEventHook {
   name = "handtop/headset-volume",
-  after = "device/store-or-restore-routes",
+  before = "device/store-or-restore-routes",
   interests = {
     EventInterest {
       Constraint { "event.type", "=", "device-params-changed" },
@@ -176,16 +242,26 @@ SimpleEventHook {
   },
   execute = function (event)
     local device = event:get_subject ()
-    local headset = headsets [device.properties ["device.name"]]
-    if not headset or headset.switching then
-      return
-    end
-    for p in device:iterate_params ("Route") do
-      local route = cutils.parseParam (p, "Route")
-      if route and route.direction == "Output" and route.name == headset.route and route.props then
-        local props = route.props.properties
-        headset.volume = average (props.channelVolumes) or headset.volume
-        headset.mute = props.mute or false
+    local name = device.properties ["device.name"]
+    local card, headset = cards [name], headsets [name]
+    if card and card.target and card.serial == device.properties ["object.serial"] then
+      local target = card.target
+      local props, save = active_output (device, target)
+      if not props or not props.mute then target.since = nil end
+      -- Our temporary mute has save=false. Keep a volume or mute set meanwhile.
+      if props and save then
+        target.volumes = props.channelVolumes or target.volumes
+        target.mute, target.save = props.mute, true
+        if not props.mute then mute_now (device) end
+      end
+    elseif headset and headset.serial == device.properties ["object.serial"] then
+      -- Before WirePlumber marks it active, the first report can still be the
+      -- new profile's old level. Subsequent edits count even during the switch.
+      local info = devinfo:get_device_info (device)
+      local route = info and devinfo.find_route_info (info, headset, false)
+      if route and route.active then
+        local props = active_output (device, headset)
+        if props then remember (name, headset, props) end
       end
     end
   end
@@ -195,6 +271,9 @@ SimpleEventHook {
   name = "handtop/headset-gone",
   interests = { EventInterest { Constraint { "event.type", "=", "device-removed" } } },
   execute = function (event)
-    headsets [event:get_subject ().properties ["device.name"] or ""] = nil
+    local props = event:get_properties ()
+    local name, serial = props ["device.name"], props ["object.serial"]
+    if headsets [name] and headsets [name].serial == serial then headsets [name] = nil end
+    if cards [name] and cards [name].serial == serial then cards [name] = nil end
   end
 }:register ()

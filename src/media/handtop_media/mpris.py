@@ -38,6 +38,7 @@ class Mpris:
     def __init__(self, player, raise_, quit_):
         self.player, self.raise_, self.quit_ = player, raise_, quit_
         self.bus, self.told = None, {}
+        self.stopped = None
         self.owner = Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE, self._on_bus, None, None)
 
     def _on_bus(self, bus, _name):
@@ -54,6 +55,8 @@ class Mpris:
         """The player's state in MPRIS terms, without the position (that is asked for)."""
         st = self.player.state
         idle = bool(st["idle-active"] or not st["path"])
+        if idle or self.player.playing or self.stopped != (st["path"], st["playlist-pos"]):
+            self.stopped = None
         title, artist, album = self.player.title()
         song = {}
         if not idle:
@@ -62,7 +65,7 @@ class Mpris:
                     "xesam:title": V("s", title), "xesam:artist": V("as", [artist] if artist else []),
                     "xesam:album": V("s", album)}
         count, pos = st["playlist-count"] or 0, st["playlist-pos"] or 0
-        return {"PlaybackStatus": V("s", "Stopped" if idle else "Playing" if self.player.playing else "Paused"),
+        return {"PlaybackStatus": V("s", "Stopped" if idle or self.stopped else "Playing" if self.player.playing else "Paused"),
                 "Metadata": V("a{sv}", song), "CanPlay": V("b", not idle), "CanPause": V("b", not idle),
                 "CanSeek": V("b", not idle), "CanGoPrevious": V("b", not idle),
                 "CanGoNext": V("b", not idle and (pos + 1 < count or self.player.repeat() == "all"))}
@@ -106,9 +109,20 @@ class Mpris:
             p.next()
         elif method == "Previous":
             p.prev()
-        elif method == "PlayPause" or (method == "Play" and not p.playing) \
-                or (method in ("Pause", "Stop") and p.playing):
+        elif method == "Stop" and not p.state["idle-active"]:
+            # mpv's stop clears the whole queue. Keep this song loaded for the next Play.
+            p.m.command("set", "pause", "yes")
+            p.seek(0)
+            self.stopped = (p.state["path"], p.state["playlist-pos"])
+            # A status query can arrive before mpv reports pause (or it was paused already).
+            p._observe("pause", True)
+        elif method == "PlayPause":
+            self.stopped = None
             p.toggle()
+        elif method in ("Play", "Pause") and not p.state["idle-active"]:
+            if method == "Play":
+                self.stopped = None
+            p.m.command("set", "pause", "yes" if method == "Pause" else "no")
         elif method == "Seek":
             p.seek((p.time_pos() or 0) + args[0] / 1e6)
         elif method == "SetPosition":

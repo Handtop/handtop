@@ -1,0 +1,178 @@
+ASoC: sunxi: gate DAM clocks around system sleep on HDMI-only boards
+
+The DAM component has no card, so its ASoC callbacks never run.
+Gate its clocks in late suspend and restore them in early resume.
+Leave reset deasserted and initialize TXIM to the value used by all
+playback formats, including when resuming an already open PCM.
+
+--- a/snd_sunxi_ahub.c
++++ b/snd_sunxi_ahub.c
+@@ -904,5 +904,5 @@
+ 	 */
+ 	regmap_update_bits(regmap, SUNXI_AHUB_APBIF_TXFIFO_CTL(apb_num),
+-			   0x1 << APBIF_TX_TXIM, 0x0 << APBIF_TX_TXIM);
++			   0x1 << APBIF_TX_TXIM, 0x1 << APBIF_TX_TXIM);
+ 	regmap_update_bits(regmap, SUNXI_AHUB_APBIF_TXFIFO_CTL(apb_num),
+ 			   0x3f << APBIF_TX_LEVEL, 0x20 << APBIF_TX_LEVEL);
+@@ -1076,5 +1076,6 @@
+ 	struct sunxi_ahub_dts_info *dts_info = &ahub_info->dts_info;
+ 
+-	regmap_read(mem_info->regmap, SUNXI_AHUB_I2S_CTL(dts_info->tdm_num), &reg_val);
++	if (regmap_read(mem_info->regmap, SUNXI_AHUB_I2S_CTL(dts_info->tdm_num), &reg_val))
++		return -EIO;
+ 	ucontrol->value.integer.value[0] = ((reg_val & (1 << I2S_CTL_LOOP0)) ? 1 : 0);
+ 
+--- a/snd_sunxi_ahub_dam.c
++++ b/snd_sunxi_ahub_dam.c
+@@ -36,5 +36,15 @@
+ };
+ static struct sunxi_ahub_clk_info g_clk_info;
++static bool clocks_on;
++
++/* A failed early resume must not let later ASoC callbacks touch MMIO. */
++static bool ahub_accessible(struct device *dev, unsigned int reg)
++{
++	return READ_ONCE(clocks_on);
++}
++
+ static struct regmap_config g_regmap_config = {
++	.readable_reg = ahub_accessible,
++	.writeable_reg = ahub_accessible,
+ 	.reg_bits = 32,
+ 	.reg_stride = 4,
+@@ -55,48 +65,53 @@
+ }
+ 
+-static int sunxi_ahub_dam_suspend(struct snd_soc_component *component)
+-{
+-	struct sunxi_ahub_clk_info *clk_info = &g_clk_info;
+-
+-	SND_LOG_DEBUG(HLOG, "\n");
+-
+-	clk_disable_unprepare(clk_info->clk_module);
+-	clk_disable_unprepare(clk_info->clk_pll);
+-	//clk_disable_unprepare(clk_info->clk_pllx4);
+-	clk_disable_unprepare(clk_info->clk_bus);
+-	reset_control_assert(clk_info->clk_rst);
+-
+-	return 0;
+-}
+-
+-static int sunxi_ahub_dam_resume(struct snd_soc_component *component)
+-{
+-	struct sunxi_ahub_clk_info *clk_info = &g_clk_info;
+-
+-	SND_LOG_DEBUG(HLOG, "\n");
+-
+-	if (reset_control_deassert(clk_info->clk_rst)) {
+-		SND_LOG_ERR(HLOG, "clk rst deassert failed\n");
+-		return -EINVAL;
+-	}
+-	if (clk_prepare_enable(clk_info->clk_bus)) {
+-		SND_LOG_ERR(HLOG, "clk bus enable failed\n");
+-		return -EBUSY;
+-	}
+-	if (clk_prepare_enable(clk_info->clk_pll)) {
+-		SND_LOG_ERR(HLOG, "clk_pll enable failed\n");
+-		return -EBUSY;
+-	}
+-	//if (clk_prepare_enable(clk_info->clk_pllx4)) {
+-	//	SND_LOG_ERR(HLOG, "clk_pllx4 enable failed\n");
+-	//	return -EBUSY;
+-	//}
+-	if (clk_prepare_enable(clk_info->clk_module)) {
+-		SND_LOG_ERR(HLOG, "clk_module enable failed\n");
+-		return -EBUSY;
+-	}
+-
+-	return 0;
+-}
++/* The DAM has no card on HDMI-only boards. Gate after the HDMI card
++ * suspends, without asserting reset and losing the open stream's setup.
++ */
++static void sunxi_ahub_dam_clocks_off(void)
++{
++	if (!clocks_on)
++		return;
++
++	WRITE_ONCE(clocks_on, false);
++	clk_disable_unprepare(g_clk_info.clk_module);
++	clk_disable_unprepare(g_clk_info.clk_pll);
++	clk_disable_unprepare(g_clk_info.clk_bus);
++}
++
++static int sunxi_ahub_dam_suspend_late(struct device *dev)
++{
++	sunxi_ahub_dam_clocks_off();
++	return 0;
++}
++
++static int sunxi_ahub_dam_resume_early(struct device *dev)
++{
++	int ret;
++
++	if (clocks_on)
++		return 0;
++	ret = clk_prepare_enable(g_clk_info.clk_bus);
++	if (ret)
++		return ret;
++	ret = clk_prepare_enable(g_clk_info.clk_pll);
++	if (ret)
++		goto disable_bus;
++	ret = clk_prepare_enable(g_clk_info.clk_module);
++	if (ret)
++		goto disable_pll;
++
++	WRITE_ONCE(clocks_on, true);
++	return 0;
++
++disable_pll:
++	clk_disable_unprepare(g_clk_info.clk_pll);
++disable_bus:
++	clk_disable_unprepare(g_clk_info.clk_bus);
++	return ret;
++}
++
++static const struct dev_pm_ops sunxi_ahub_dam_pm = {
++	LATE_SYSTEM_SLEEP_PM_OPS(sunxi_ahub_dam_suspend_late, sunxi_ahub_dam_resume_early)
++};
+ 
+ struct str_conv {
+@@ -157,5 +172,6 @@
+ 			     strlen(ahub_mux_name[i].str))) {
+ 			src_reg = ahub_mux_name[i].reg;
+-			regmap_read(regmap, src_reg, &reg_val);
++			if (regmap_read(regmap, src_reg, &reg_val))
++				return -EIO;
+ 			reg_val &= 0xffffc000;
+ 			break;
+@@ -216,6 +232,4 @@
+ 	.name		= DRV_NAME,
+ 	.probe		= sunxi_ahub_dam_probe,
+-	.suspend	= sunxi_ahub_dam_suspend,
+-	.resume		= sunxi_ahub_dam_resume,
+ 	.controls	= sunxi_ahub_dam_controls,
+ 	.num_controls	= ARRAY_SIZE(sunxi_ahub_dam_controls),
+@@ -393,4 +407,5 @@
+ 	}
+ 
++	WRITE_ONCE(clocks_on, true);
+ 	return 0;
+ 
+@@ -418,9 +433,7 @@
+ static void sunxi_ahub_dam_clk_exit(struct sunxi_ahub_clk_info *clk_info)
+ {
+-	clk_disable_unprepare(clk_info->clk_module);
++	sunxi_ahub_dam_clocks_off();
+ 	clk_put(clk_info->clk_module);
+-	clk_disable_unprepare(clk_info->clk_pll);
+ 	clk_put(clk_info->clk_pll);
+-	clk_disable_unprepare(clk_info->clk_bus);
+ 	clk_put(clk_info->clk_bus);
+ 	reset_control_assert(clk_info->clk_rst);
+@@ -495,4 +508,5 @@
+ 		.owner		= THIS_MODULE,
+ 		.of_match_table	= sunxi_ahub_dam_of_match,
++		.pm		= pm_sleep_ptr(&sunxi_ahub_dam_pm),
+ 	},
+ 	.probe	= sunxi_ahub_dam_dev_probe,

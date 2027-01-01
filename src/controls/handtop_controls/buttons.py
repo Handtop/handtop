@@ -48,14 +48,15 @@ class Handheld(art.Painter):
         return self.picture() != before
 
     def picture(self):
-        """What a test's drawing depends on; sticks in steps of the pixels their caps move."""
+        """What a test's drawing depends on, including the stick positions and lit edges."""
         if self.test is None:
             return None
         return (tuple(self.test.get("held") or ()), tuple(self.test.get("seen") or ()),
-                tuple(round(v * 6) for v in self._test_sticks()))
+                tuple(self._stick_caps(self._test_sticks())))
 
     def _test_sticks(self):
-        return [max(-1.0, min(1.0, float(self.test.get(k) or 0))) for k in ("lx", "ly", "rx", "ry")]
+        values = (float(self.test.get(k) or 0) for k in ("lx", "ly", "rx", "ry"))
+        return [round(128 + 127 * max(-1.0, min(1.0, v))) for v in values]
 
     def set_editable(self, enabled, locked):
         targets = self.hit_areas() if enabled else {}
@@ -75,7 +76,7 @@ class Handheld(art.Painter):
             x = ("right" in held) - ("left" in held)        # opposite directions cancel out
             y = ("down" in held) - ("up" in held)
             dirs = frozenset(({1: "right", -1: "left"}.get(x), {1: "down", -1: "up"}.get(y))) - {None}
-            return (0, HATS.get(dirs, HAT_CENTRE), [round(128 + 127 * v) for v in self._test_sticks()],
+            return (0, HATS.get(dirs, HAT_CENTRE), self._test_sticks(),
                     [255 if t in held else 0 for t in ("l2", "r2")])
         trig = [255 if self.hover == name else 0 for name in ("l2", "r2")]
         return 0, 8, [128, 128, 128, 128], trig

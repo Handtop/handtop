@@ -42,12 +42,30 @@ def test_capture_reports_levels_and_keeps_the_sound_only_if_asked(recorder):
     finish(kept, got, 2)
     assert got[0] == pytest.approx(1 - 6 / 54, abs=0.01) and kept.sound() == recorder.data[:-1]
     assert "7" in recorder.args and recorder.args[-1] == "-"
+    assert recorder.args[recorder.args.index("-P") + 1] == state.OUR_STREAM
+    assert "stream.monitor=true" not in " ".join(recorder.args)
     kept.forget()
     assert kept.sound() == b""
     got = []
     live = level.Capture(7, got.append)
     finish(live, got, 2)
     assert live.sound() == b""
+    assert "stream.monitor=true" in " ".join(recorder.args)
+
+
+def test_stubborn_recorder_is_reaped_after_kill(monkeypatch, recorder):
+    capture = level.Capture(7, lambda _: None)
+    calls = []
+
+    def wait(seconds):
+        calls.append("wait")
+        if "kill" not in calls:
+            raise level.subprocess.TimeoutExpired("pw-record", seconds)
+
+    capture.process.wait = wait
+    capture.process.kill = lambda: calls.append("kill")
+    capture.stop()
+    assert calls == ["wait", "kill", "wait"]
 
 
 def test_capture_without_pw_record(monkeypatch):

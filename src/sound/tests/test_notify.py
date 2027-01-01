@@ -12,6 +12,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.setattr(notify, "STATE", str(tmp_path / "last.json"))
     monkeypatch.setattr(notify.displays, "connected", lambda: ("K", "SAMSUNG", True))
     monkeypatch.setattr(notify, "_show", lambda *a: (b.shown.append(a), 7)[1])
+    monkeypatch.setattr(notify, "_still_muted", lambda: True)
     monkeypatch.setattr(state, "outputs", lambda _graph, _display: b.outputs)
     monkeypatch.setattr(state, "recording", lambda _graph: b.recording)
 
@@ -61,3 +62,12 @@ def test_a_broken_file_is_no_problem(box):
     with open(notify.STATE, "w", encoding="utf-8") as f:
         f.write("[")
     assert box.now("speaker", "Handheld speaker") == ["Sound plays on the handheld speaker"]
+
+
+def test_a_moment_of_silence_between_speaker_and_jack_is_no_mute(monkeypatch):
+    said = ["Volume: 0.40 [MUTED]", "Volume: 0.40"]
+    monkeypatch.setattr(notify.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(notify.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=said.pop(0)))
+    assert not notify._still_muted() and said == []
+    said += ["Volume: 0.40 [MUTED]"] * 2
+    assert notify._still_muted()

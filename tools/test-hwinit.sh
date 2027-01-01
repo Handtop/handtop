@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the boot LED setup with a fake profile command and a fake sysfs.
+# Tests the boot setup with a fake mixer, profile command and sysfs.
 set -euo pipefail
 source "$(dirname "$(realpath "$0")")/../build/config.sh"
 mkdir -p "$WORK"
@@ -24,7 +24,16 @@ case "$HWINIT_TEST_PROFILE:$2" in
 esac
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/rfkill"
-cp "$T/bin/rfkill" "$T/bin/amixer"
+cat > "$T/bin/amixer" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$RG35XXH_HWINIT_SYSFS/mixer"
+[ "$1" = -c ] && [ "$2" = Codec ] || exit 2
+case "$HWINIT_TEST_PROFILE" in
+  late) [ "$(wc -l < "$RG35XXH_HWINIT_SYSFS/mixer")" -gt 1 ] ;;
+  absent) exit 1 ;;
+  *) exit 0 ;;
+esac
+EOF
 printf '#!/bin/sh\necho "$*" >> "%s/modprobe.txt"\n' "$T" > "$T/bin/modprobe"
 printf '#!/bin/sh\necho "$*" >> "%s/systemctl.txt"\n' "$T" > "$T/bin/systemctl"
 chmod +x "$T/bin/"*
@@ -43,12 +52,42 @@ expect() {
   fi
 }
 
-run() {
+hwinit() {
   local profile=$1
   shift
   HWINIT_TEST_PROFILE="$profile" RG35XXH_HWINIT_SYSFS="$SYS" PATH="$T/bin:$PATH" \
-    dash "$@" "$S" > "$T/out.txt" 2>&1
+    dash "$@" > "$T/out.txt" 2>&1
 }
+
+run() {
+  local profile=$1
+  shift
+  hwinit "$profile" "$@" "$S"
+}
+
+# Only the mixer may hold up tty1. An already present codec needs no retries.
+hwinit rg35xx-h "$S" codec
+[ ! -e "$T/modprobe.txt" ] && [ ! -e "$T/systemctl.txt" ] || exit 1
+diff -u - "$SYS/mixer" <<'EOF'
+-c Codec -q sset DAC on
+-c Codec -q sset DAC 100%
+-c Codec -q sset Line Out 100% on
+-c Codec -q sset Speaker on
+EOF
+: > "$SYS/mixer"
+hwinit late "$S" codec
+[ "$(wc -l < "$SYS/mixer")" = 5 ]
+grep -Fqx -- '-c Codec -q sset Speaker on' "$SYS/mixer"
+: > "$SYS/mixer"
+hwinit absent "$S" codec
+grep -q 'Codec' "$T/out.txt"
+[ "$(wc -l < "$SYS/mixer")" -le 10 ]
+: > "$SYS/mixer"
+unit="$TOP/overlay/etc/systemd/system/rg35xxh-hwinit.service"
+grep -Eq '^Before=.*getty@tty1\.service' "$unit"
+grep -Fxq 'Type=exec' "$unit"
+grep -Eq '^ExecStartPre=.*timeout .*rg35xxh-hwinit codec$' "$unit"
+echo "ok    the bounded pre-login mixer step targets Codec even when it arrives late or never"
 
 led green:power
 led red:status
@@ -87,7 +126,7 @@ run rg40xx-v
 expect amber:power 1
 expect blue:status 0
 expect rgb:kbd_backlight 0
-expect white:kbd_backlight 0
+expect white:kbd_backlight 9
 expect orange:backlight 9
 echo "ok    profile selects power and status by function and switches off RGB"
 grep -Fqx -- '--no-block start handtop-stick-lights.service' "$T/systemctl.txt"
@@ -119,3 +158,5 @@ expect blue:status 9
 expect rgb:kbd_backlight 9
 [ ! -s "$T/out.txt" ]
 echo "ok    a usable profile without LED keys writes no LEDs"
+[ ! -s "$SYS/mixer" ]
+echo "ok    optional boot work never changes the mixer after login"

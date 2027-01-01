@@ -210,13 +210,21 @@ def _input_device_name(path):
 
 
 class Daemon:
+    stopping = False            # a signal during start-up, before the main loop takes over
+
     # Stick calibration (sticks.py). Replaced as a whole, never changed in place.
     shapes = {}                 # "left" / "right" -> sticks.Shape in use
     calib_stamp = calib_until = None
+    stick_pending = None        # driver values since the last SYN_REPORT
     stick_raw = {}              # axis name -> driver units around the centre
     calib_id = calib_phase = None   # the Controls app's Calibration page: its request
     calib_rec = {}              # side -> sticks.Recorder while the sticks are rolled
     calib_written = None
+    calib_ended = calib_renewed = None
+    calib_limit = 0
+    calib_want_stamp = None
+    calib_moved = False         # a stick was pushed while its centre was measured: measure it again
+    CALIB_ACTIVE = ("prepare", "centre", "roll")
 
     def __init__(self):
         self._loop = None
@@ -271,6 +279,7 @@ class Daemon:
         self.osk_visible = False
         self.stick_feed = False     # Controls app's stick view open (_stick_feed_check)
         self.test_id = None         # Controls app's button test: the request being answered
+        self.test_since = time.monotonic_ns()  # never restart a request from an earlier daemon
         self.test_written = None
         self.macro = None           # the macro being played (_macro_*)
         self.rec_state = None       # macro recording: None | "armed" | "recording" | "paused"
@@ -289,9 +298,12 @@ class Daemon:
         for flag in ("rg35xxh-gamepad-mode", "rg35xxh-bt-mode", "rg35xxh-wired-mode", INPUTMODE_FRAME):
             set_flag(flag, False)
         self._open_devices()
+        if self.stopping:
+            return
         self._create_virtual_devices()
         self._create_pad()
         self._ui_start()
+        self._calib_reload(time.monotonic())    # before the first report can trigger a direction
 
     @property
     def local_gamepad(self):
@@ -307,6 +319,8 @@ class Daemon:
         owned = {}
         try:
             while time.monotonic() < deadline:
+                if self.stopping:
+                    return
                 for path in evdev.list_devices():
                     role = builtin.get(_input_device_name(path))
                     if role is None or role in found:
@@ -330,6 +344,8 @@ class Daemon:
             # use devices held exclusively, and restart if the gamepad is still busy.
             for role, d in found.items():
                 for attempt in range(1, GRAB_TRIES + 1):
+                    if self.stopping:
+                        return
                     try:
                         d.grab()
                         break
@@ -449,9 +465,17 @@ class Daemon:
     # the device is reopened. We are the only user of the device, so closing and reopening it
     # makes the driver measure the centre again. Any axis still off-centre afterwards gets a
     # software correction. Triggered by SIGUSR1 (the "Re-center sticks" app).
+    RECENTER_MOVED = 0.25          # further out, or moving more than this: somebody pushes the stick
     RECENTER_THRESHOLD = 0.08      # fraction of full travel still counted as "off-centre"
 
     def _recenter(self):
+        # GLib removes a failed signal callback but leaves the daemon and its grabs alive.
+        try:
+            return self._reopen_gamepad()
+        except Exception:
+            return self._input_failed("re-centre")
+
+    def _reopen_gamepad(self):
         g = self.gamepad
         if g is None:
             spawn("notify-send", "-t", "4000", "Re-center sticks", "Gamepad not found")
@@ -472,38 +496,38 @@ class Daemon:
         self.devices.remove(g)
         self.gamepad = None
         time.sleep(0.2)
-        g = None
-        try:
-            g = evdev.InputDevice(path)
-            g.grab()
-        except OSError as e:
-            if g is not None:
-                g.close()
-            log.error("re-centre: cannot reopen %s: %s; restarting", path, e)
-            GLib.idle_add(self._quit)
-            return True
+        g = evdev.InputDevice(path)
+        self.devices.append(g)      # cleanup owns it even if grab or setup fails
+        g.grab()
         self.gamepad = g
-        self.devices.append(g)
+        axes = set(self.absinfo)
         self._setup_gamepad()
+        if axes != set(self.absinfo):
+            raise OSError("stick axes changed on reopen")
         self._watch(g)
+        if not self.watches.get(g.fd):
+            raise OSError("gamepad watch failed")
+        self.dropped.discard(path)
+        self.stick_pending = None
+        # A release during the gap has no event on the new handle. Leave other devices alone.
+        keys = g.capabilities().get(E.EV_KEY, ())
+        if keys:
+            down = set(g.active_keys())
+            for code in keys:
+                name = HW_BUTTONS.get(code)
+                if name in self.core.held and code not in down:
+                    self._run(self.core.button(name, False, time.monotonic()))
         if self.motor_ext_want:           # the PC still wants vibration (Wired / BT): re-apply it
             self._motor_kick()
 
         # Verify: sample the axes for ~0.5 s and correct what is still off-centre.
         self.axis_offset = {}
-        if not self.absinfo:
-            return True
         samples = {code: [] for code in self.absinfo}
-        try:
-            for _ in range(10):
-                time.sleep(0.05)
-                for code in samples:
-                    samples[code].append(g.absinfo(code).value)
-        except OSError as e:
-            log.error("re-centre: cannot sample %s: %s; restarting", path, e)
-            GLib.idle_add(self._quit)
-            return True
-        report = []
+        for _ in range(10):
+            time.sleep(0.05)
+            for code in samples:
+                samples[code].append(g.absinfo(code).value)
+        report, moved = [], False
         for code, vals in samples.items():
             info = self.absinfo.get(code)
             if not info or info.max == info.min:
@@ -514,10 +538,11 @@ class Daemon:
             if steady and abs(avg) > self.RECENTER_THRESHOLD * half:
                 self.axis_offset[code] = int(round(avg))
             report.append("%s %+d%%" % (HW_AXES[code], round(100 * avg / half)))
+            moved |= max(abs(avg), max(vals) - min(vals)) > self.RECENTER_MOVED * half
+        self.calib_moved = moved and self.calib_phase == "centre"
         now = time.monotonic()
         self.stick_raw = {}
-        for name in self.core.axes:
-            self._run(self.core.axis(name, 0.0, now))
+        self._sticks_refresh(now)
         log.info("re-centre: driver centre re-measured; rest %s; software offsets %s",
                  ", ".join(report), self.axis_offset or "none")
         self.calib_rec = {side: sticks.Recorder() for side in self.calib_rec}     # from the new centre
@@ -681,7 +706,10 @@ class Daemon:
                 ui.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 ui.kill()
-                ui.wait()
+                try:
+                    ui.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    log.warning("on-screen keyboard process did not exit")
         log.info("on-screen keyboard process %s (exit %s)", why, ui.returncode)
 
     # Key and mouse button ownership: a key can be held by more than one thing at once (L2 bound
@@ -753,6 +781,9 @@ class Daemon:
 
     def _on_device(self, fd, cond, dev):
         try:
+            if self.sleep_until is not None and not cond & (GLib.IO_HUP | GLib.IO_ERR):
+                self._discard_events(dev)
+                return True
             return self._on_device_events(cond, dev)
         except Exception:
             return self._input_failed(f"input from {dev.path}")
@@ -773,6 +804,8 @@ class Daemon:
                 # read the device's real state (codebase audit 2026-10-30, M06; the kernel's
                 # input event-codes documentation asks for exactly this).
                 if ev.type == E.EV_SYN and ev.code == E.SYN_DROPPED:
+                    if dev is self.gamepad:
+                        self.stick_pending = None
                     self.dropped.add(dev.path)
                     continue
                 if dev.path in self.dropped:
@@ -790,7 +823,12 @@ class Daemon:
                 if ev.type == E.EV_KEY and ev.code in HW_BUTTONS and ev.value in (0, 1):
                     self._run(self.core.button(HW_BUTTONS[ev.code], ev.value == 1, now))
                 elif ev.type == E.EV_ABS and dev is self.gamepad and ev.code in self.absinfo:
-                    self._stick_in(ev.code, ev.value, now)
+                    if self.stick_pending is None:
+                        self.stick_pending = {}
+                    self.stick_pending[ev.code] = ev.value
+                elif dev is self.gamepad and ev.type == E.EV_SYN and ev.code == E.SYN_REPORT and self.stick_pending:
+                    self._stick_in(self.stick_pending, now)
+                    self.stick_pending = None
         except BlockingIOError:
             pass
         except OSError as e:
@@ -811,21 +849,27 @@ class Daemon:
                 changed.append(name)
                 self._run(self.core.button(name, code in down, now))
         if dev is self.gamepad:
-            for code in self.absinfo:
-                self._stick_in(code, dev.absinfo(code).value, now)
-        log.warning("input events dropped on %s; state read again (changed: %s)",
-                    dev.path, ", ".join(changed) or "no buttons")
+            self.stick_pending = None
+            self._stick_in({code: dev.absinfo(code).value for code in self.absinfo}, now)
+        if not getattr(self.core, "resuming", False):          # after sleep every device is read again
+            log.warning("input events dropped on %s; state read again (changed: %s)",
+                        dev.path, ", ".join(changed) or "no buttons")
 
     # ------------------------------------------------------------- sticks
-    def _stick_in(self, code, value, now):
-        """A new value from the driver. Without a calibration each axis is on its own; with one, a
-        stick's two axes make one position, so both can change."""
-        info = self.absinfo.get(code)
-        name = HW_AXES[code]
-        centre = (info.max + info.min) / 2.0 if info else 0.0
-        self.stick_raw = {**self.stick_raw, name: value - self.axis_offset.get(code, 0) - centre}
-        side = next(s for s in sticks.SIDES if name in s)
-        self._stick_out(side, [name] if side[0] not in self.shapes else side[1:], now)
+    def _stick_in(self, values, now):
+        """One driver report. Never measure or send a new X paired with the previous Y."""
+        changed = {}
+        for code, value in values.items():
+            info = self.absinfo[code]
+            centre = (info.max + info.min) / 2.0 if info else 0.0
+            changed[HW_AXES[code]] = value - self.axis_offset.get(code, 0) - centre
+        self.stick_raw = {**self.stick_raw, **changed}
+        for side in sticks.SIDES:
+            names = [n for n in side[1:] if n in changed]
+            if names:
+                if side[0] in self.calib_rec and self.core.mode == "desktop":
+                    self.calib_rec[side[0]].add(*(self.stick_raw.get(n, 0.0) for n in side[1:]))
+                self._stick_out(side, side[1:] if side[0] in self.shapes else names, now)
 
     def _stick_position(self, side):
         """{axis name: -1..1} of a stick as every mode gets it, before the axis inversion."""
@@ -840,58 +884,102 @@ class Daemon:
 
     def _stick_out(self, side, names, now):
         pos = self._stick_position(side)
-        if self.calib_phase == "roll":            # being rolled for a measurement: not used
-            if side[0] in self.calib_rec:
-                self.calib_rec[side[0]].add(*(self.stick_raw.get(n, 0.0) for n in side[1:]))
+        if self.calib_phase in self.CALIB_ACTIVE and self.core.mode == "desktop":
             pos = dict.fromkeys(pos, 0.0)
+        actions = []
         for name in names:
             if name in {HW_AXES[c] for c in self.absinfo}:
                 v = pos[name]
-                self._run(self.core.axis(name, -v if self.hw.get("invert_" + name) else v, now))
+                actions.extend(self.core.axis(name, -v if self.hw.get("invert_" + name) else v, now))
+        if actions:
+            self._run(actions)
 
     def _sticks_refresh(self, now):
         """The way positions are worked out changed: hand the core the sticks as they are now."""
         for side in sticks.SIDES:
             self._stick_out(side, side[1:], now)
 
+    def _wide_axes(self):
+        return bool(self.absinfo) and all(i and i.min == -sticks.WIDE and i.max == sticks.WIDE
+                                         for i in self.absinfo.values())
+
     def _calib_reload(self, now):
         """The calibration files (sticks.py) changed, or a trial ended. Two stat() calls otherwise."""
-        st = (sticks.stamp(), getattr(self, "app_settings", True))
-        if st == self.calib_stamp and not (self.calib_until is not None and sticks.config.trial_clock() >= self.calib_until):
+        st = sticks.stamp() if getattr(self, "app_settings", True) and self._wide_axes() else None
+        if st == self.calib_stamp and not (self.calib_until is not None and config.trial_clock() >= self.calib_until):
             return
-        shapes, self.calib_until = sticks.load()
-        self.calib_stamp = (sticks.stamp(), st[1])
-        wide = any(i and sticks.nominal(i) != (i.max - i.min) / 2.0 for i in self.absinfo.values())
-        if not st[1] or not wide:                 # the boot file's rescue switch; a driver that cuts the reach
-            shapes = {}
+        shapes, self.calib_until = sticks.load() if st is not None else ({}, None)
+        # An Undo or Keep racing the read must still look new at the next check.
+        self.calib_stamp = st
         if {k: v.reach for k, v in shapes.items()} != {k: v.reach for k, v in self.shapes.items()}:
             log.info("stick calibration: %s", ", ".join(shapes) or "none")
             self.shapes = shapes
             self._sticks_refresh(now)
 
-    def _calib_check(self, now):
-        """The Controls app's Calibration page: $XDG_RUNTIME_DIR/rg35xxh-controls-calibration.want
-        holds "<id> <phase>" and is touched every second. Phase "roll": the sticks move nothing and are
-        measured; "show": they work, the page only looks. Both are answered in ...-calibration."""
+    def _calib_request(self):
         path = runtime_flag(CALIB_WANT)
-        want = (None, None)
         try:
-            if self.absinfo and time.time() - os.stat(path).st_mtime < STICK_WANT_MAX_AGE:
+            st = os.stat(path)
+            stamp = st.st_ino, st.st_mtime_ns, st.st_size
+            clock = config.trial_clock()
+            if self.calib_want_stamp != stamp:
                 with open(path, "rb") as f:
-                    parts = f.read(64).decode("ascii", "replace").split()
-                if len(parts) == 2 and parts[1] in ("roll", "show"):
-                    want = tuple(parts)
-        except OSError:
-            pass
-        if want == (self.calib_id, self.calib_phase):
+                    parts = f.read(96).decode("ascii", "replace").split()
+                if len(parts) == 3 and parts[1] in self.CALIB_ACTIVE:
+                    written = renewed = float(parts[2])
+                elif len(parts) == 2 and parts[1] in ("show", "roll"):
+                    # Bound the original two-field request by time since boot too.
+                    written = clock - (time.time() - st.st_mtime)
+                    renewed = None
+                else:
+                    return None
+                self.calib_want = parts[0], parts[1], renewed
+                self.calib_written_at = written
+                self.calib_want_stamp = stamp
+            if 0 <= clock - self.calib_written_at < STICK_WANT_MAX_AGE:
+                return self.calib_want
+        except (OSError, ValueError):
+            self.calib_want_stamp = None
+        return None
+
+    def _calib_check(self, now):
+        """A fresh request mutes the sticks only for the hands-off countdown, re-centre and roll."""
+        want = self._calib_request() if self.absinfo else None
+        req, phase, renewed = want or (None, None, None)
+        previous = self.calib_id, self.calib_phase
+        if phase in self.CALIB_ACTIVE:
+            clock = config.trial_clock()
+            if req != self.calib_id or self.calib_phase not in self.CALIB_ACTIVE:
+                self.calib_limit = clock + 120
+            # A new daemon mustn't act on a countdown or a roll started by its predecessor.
+            if phase == "centre" and previous not in ((req, "prepare"), (req, "centre")):
+                phase = "stopped"
+            if phase == "roll" and renewed is not None and previous not in ((req, "centre"), (req, "roll")):
+                phase = "stopped"
+            if (req == self.calib_ended or clock >= self.calib_limit or not self.app_settings
+                    or not self._wide_axes() or self.core.mode != "desktop" or self.core.screen_off
+                    or self.core.testing or now - self.core.held.get("select", now) >= 1):
+                phase = "stopped"
+        self.calib_renewed = renewed if phase in self.CALIB_ACTIVE else None
+        if (req, phase) == previous:
             return
-        log.info("calibration page: %s", want[1] or "closed")
-        self.calib_id, self.calib_phase = want
+        if self.calib_phase in self.CALIB_ACTIVE and (phase not in self.CALIB_ACTIVE or req != self.calib_id):
+            self.calib_ended = self.calib_id
+            self.core.stick_wait.update(("ls_", "rs_"))
+        self.calib_id, self.calib_phase = req, phase
+        if phase == "centre" and (not self._recenter() or self.calib_moved):
+            self.calib_phase = "stopped"
+        elif self.calib_moved and phase in (None, "show"):
+            self._recenter()                      # given up after that: don't leave the pointer drifting
+            self.calib_moved = False
+        if self.calib_phase == "stopped":
+            self.calib_ended = req
+        log.info("calibration page: %s", self.calib_phase or "closed")
         self.calib_rec = {s[0]: sticks.Recorder() for s in sticks.SIDES if s[1] in self.core.axes} \
-            if want[1] == "roll" else {}
+            if self.calib_phase == "roll" else {}
         self.calib_written = None
         self._sticks_refresh(now)
-        if want[0] is None:
+        if req is None:
             try:
                 os.unlink(runtime_flag(CALIB_FEED))
             except OSError:
@@ -900,9 +988,9 @@ class Daemon:
     def _calib_write(self):
         raw = {n: round(self.stick_raw.get(n, 0.0)) for n in self.core.axes}
         now = {n: round(v, 3) for s in sticks.SIDES if s[1] in self.core.axes for n, v in self._stick_position(s).items()}
-        wide = any(i and sticks.nominal(i) != (i.max - i.min) / 2.0 for i in self.absinfo.values())
+        wide = self._wide_axes()
         data = {"id": self.calib_id, "phase": self.calib_phase, "wide": wide, "raw": raw, "now": now,
-                "calibrated": sorted(self.shapes),
+                "calibrated": sorted(self.shapes), "renewed": self.calib_renewed, "moved": self.calib_moved,
                 "progress": {k: r.progress() for k, r in self.calib_rec.items()},
                 "reach": {k: [round(v) for v in r.reach()] for k, r in self.calib_rec.items() if r.done()}}
         if data == self.calib_written:
@@ -914,6 +1002,7 @@ class Daemon:
             os.replace(path + ".tmp", path)
         except OSError as e:
             log.warning("calibration page: %s", e)
+            return
         self.calib_written = data
 
     # ---------------------------------------------------------------- lid
@@ -1003,8 +1092,73 @@ class Daemon:
         if action == "screen_on":
             self._idle_nudge()
 
+    # logind brackets suspend with PrepareForSleep. Never block input on the system bus,
+    # and never let a lost resume notification leave the controls disabled.
+    sleep_until = None
+
+    def _watch_sleep(self):
+        try:
+            from gi.repository import Gio
+        except ImportError as e:
+            log.warning("sleep notifications unavailable: %s", e)
+            return
+
+        def changed(bus, sender, path, interface, name, params, *_):
+            try:
+                self._prepare_for_sleep(params.unpack()[0])
+            except Exception:
+                self._input_failed("sleep transition")
+
+        def connected(source, result, *_):
+            try:
+                bus = Gio.bus_get_finish(result)
+                bus.set_exit_on_close(False)     # only the clean exit may release the devices
+                bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager",
+                                     "PrepareForSleep", "/org/freedesktop/login1", None,
+                                     Gio.DBusSignalFlags.NONE, changed)
+                self.sleep_bus = bus
+            except GLib.Error as e:
+                log.warning("sleep notifications unavailable: %s", e)
+
+        Gio.bus_get(Gio.BusType.SYSTEM, None, connected)
+
+    @staticmethod
+    def _discard_events(dev):
+        try:
+            # A queue can span several batches. Bound the drain even on a noisy device.
+            for _ in range(16):
+                if not list(dev.read()):
+                    break
+        except BlockingIOError:
+            pass
+
+    def _prepare_for_sleep(self, sleeping):
+        now = time.monotonic()
+        if self.sleep_until is None:            # also recover if only the wake was seen
+            self._macro_stop("sleep")
+            self._run(self.core.suspend())
+            self._release_owned()
+            if self.test_id is not None:
+                self._test_write(now)
+        if sleeping:
+            self.sleep_until = now + 3.0        # awake time only, in case logind goes away
+            return
+        self.sleep_until = None
+        self.dropped.clear()
+        self.core.resuming = True
+        try:
+            for dev in self.devices:
+                self._discard_events(dev)
+                self._resync(dev, now)
+        finally:
+            self.core.resuming = False
+
     def _tick(self):
         try:
+            if self.sleep_until is not None:
+                if time.monotonic() < self.sleep_until:
+                    return True
+                self._prepare_for_sleep(False)
             return self._tick_body()
         except Exception:
             return self._input_failed("input loop")
@@ -1166,7 +1320,7 @@ class Daemon:
         return self.links
 
     def _auto_check(self):
-        wanted = config.linked_profile(self._links_now(), self.focus_app)
+        wanted = config.linked_profile(self._links_now(), self.focus_app, self.cfg_stamp)
         if wanted == self.auto_profile:
             return
         if self.bt or self.core.held or self.macro:
@@ -1260,7 +1414,7 @@ class Daemon:
     def _run(self, actions):
         mouse_dirty = False
         batch_bt = self.bt
-        for a in actions:
+        for i, a in enumerate(actions):
             if batch_bt is not None and self.bt is not batch_bt:
                 break                         # the rest of this batch belonged to the lost connection
             kind = a[0]
@@ -1345,7 +1499,10 @@ class Daemon:
                     self._bt_send(etype, E.ecodes[a[1]], a[2])
                 elif self.local_gamepad and self.pad is not None:
                     self.pad.write(etype, E.ecodes[a[1]], a[2])
-                    self.pad.syn()
+                    # Defer the sync between the two components of a stick position.
+                    if (kind != "pad_abs" or a[1] not in PAD_AXES.values() or i + 1 == len(actions)
+                            or actions[i + 1][0] != "pad_abs" or actions[i + 1][1] not in PAD_AXES.values()):
+                        self.pad.syn()
             elif kind == "cmd":
                 self._command(a[1])
             elif kind == "screen_wake":
@@ -1557,7 +1714,7 @@ class Daemon:
             return
         log.info("macro %r: %d steps", name, len(steps))
         self._notify("macro", f"Running macro {name}", "Press its button again to stop it", 0)
-        self.macro = {"name": name, "steps": steps, "i": 0, "keys": set(), "buttons": set(), "timer": None,
+        self.macro = {"name": name, "steps": steps, "i": 0, "holds": {}, "timer": None,
                       "text": None}
         self._macro_tick()
 
@@ -1610,14 +1767,17 @@ class Daemon:
         elif w == "combo":
             ks = st[1].split("+")
             self._run([("key", k, True) for k in ks] + [("key", k, False) for k in reversed(ks)])
-        elif w in ("down", "up"):
-            (m["keys"].add if w == "down" else m["keys"].discard)(st[1])
-            self._run([("key", st[1], w == "down")])
+        elif w in ("down", "up", "press", "release"):
+            # Recordings can contain overlapping holds of one key. Only release our own.
+            action = ("key" if w in ("down", "up") else "mouse", st[1])
+            down = w in ("down", "press")
+            n = m["holds"].get(action, 0)
+            if not down and not n:
+                return
+            m["holds"][action] = n + (1 if down else -1)
+            self._run([(*action, down)])
         elif w == "click":
             self._run([("mouse", st[1], True), ("mouse", st[1], False)])
-        elif w in ("press", "release"):
-            (m["buttons"].add if w == "press" else m["buttons"].discard)(st[1])
-            self._run([("mouse", st[1], w == "press")])
         elif w == "text":
             m["text"] = st[1]
         elif w == "move":
@@ -1636,7 +1796,7 @@ class Daemon:
         self.macro = None
         if m["timer"]:
             GLib.source_remove(m["timer"])
-        rel = [("key", k, False) for k in m["keys"]] + [("mouse", b, False) for b in m["buttons"]]
+        rel = [(*action, False) for action, count in m["holds"].items() for _ in range(count)]
         if rel and getattr(self, "keyboard", None):
             try:
                 self._run(rel)
@@ -1798,16 +1958,21 @@ class Daemon:
 
     def _test_check(self, now):
         """The Controls app's button test. The app asks with $XDG_RUNTIME_DIR/rg35xxh-controls-test.want
-        (one line: an id, new for each test) and touches it every second; the test runs while the
-        file is fresh and answers in rg35xxh-controls-test. One id starts one test: after the test
-        ended by itself (Start or Select held, nothing pressed) the same request can't restart it."""
-        path = runtime_flag(TEST_WANT)
+        (id and seconds since boot). One id starts one test, even if a refresh after sleep beats
+        the first check. Neither end depends on the wall clock."""
         want = None
         try:
-            if time.time() - os.stat(path).st_mtime < STICK_WANT_MAX_AGE:
-                with open(path, "rb") as f:
-                    want = f.read(64).decode("ascii", "replace").strip() or None
-        except OSError:
+            with open(runtime_flag(TEST_WANT), "rb") as f:
+                ident, stamp = f.read(64).decode("ascii").split()
+            boot = config.trial_clock()
+            sent, number = float(stamp), int(ident)
+            # The app uses monotonic_ns() as its id. Remember the newest even after expiry.
+            renewal = ident == self.test_id and boot < self.test_until
+            if 0 <= boot - sent < STICK_WANT_MAX_AGE and (number > self.test_since or renewal):
+                want = ident
+                self.test_since = number
+                self.test_until = sent + STICK_WANT_MAX_AGE
+        except (OSError, ValueError):
             pass
         if want == self.test_id:
             return
@@ -1823,10 +1988,12 @@ class Daemon:
             return
         ok, actions = self.core.test_start(now)
         if ok:
+            self._macro_stop("button test")
+            self._run(actions)
+            self._release_owned()
             log.info("button test on")
         else:
             self.core.test_ended = "mode"
-        self._run(actions)
 
     def _test_write(self, now):
         """One JSON line, only when something changed: test_state(), the sticks and the request's id."""
@@ -1839,11 +2006,15 @@ class Daemon:
         path = runtime_flag(TEST_FEED)
         try:
             with open(path + ".tmp", "w") as f:
-                f.write(json.dumps(data) + "\n")
+                f.write(json.dumps({**data, "at": config.trial_clock()}) + "\n")
             os.replace(path + ".tmp", path)
         except OSError as e:
             log.warning("button test: %s", e)
             c.test_stop("app")          # the app can't show anything: give the controls back
+            try:
+                os.unlink(path)         # don't leave a live-looking answer behind
+            except OSError:
+                pass
         self.test_written = data
 
     def _haptic_preview(self):
@@ -2249,14 +2420,15 @@ class Daemon:
             set_flag(EXT_DARK, False)
 
     def run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self._on_term, sig)
+        if self.stopping:             # a stop during the handover
+            return
+        self._watch_sleep()
         GLib.timeout_add(10, self._tick)
         self.beats = 0
         self._heartbeat()
         GLib.timeout_add(HEARTBEAT_MS, self._heartbeat)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._recenter)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._request_bt)
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self._on_term, sig)
         # A plain GLib main loop (no GTK in this process, see ui.py). Quitting PyGObject's Gtk.main()
         # from a signal handler deadlocked (7 of 8 tries on the device); ui.py avoids it too.
         self._loop = GLib.MainLoop()
@@ -2279,7 +2451,7 @@ class Daemon:
     def _on_term(self, sig):
         log.info("%s: clean exit", signal.Signals(sig).name)
         self._quit()
-        return False
+        return True                   # keep handling repeated signals throughout cleanup
 
     # ------------------------------------------------ clean exit
     # SIGTERM (log-out: the next session's autostart stops this one), SIGINT/SIGHUP and errors all
@@ -2305,6 +2477,10 @@ class Daemon:
             os.unlink(HEARTBEAT)                    # disarm the watchdog: exiting, not hung
         except FileNotFoundError:                   # (not armed yet: stopped during start-up)
             pass
+        except OSError as e:
+            log.warning("clean exit: heartbeat: %s", e)
+        if get("test_id"):
+            step("button test", os.unlink, runtime_flag(TEST_FEED))
         if get("macro"):
             step("macro", self._macro_stop, "daemon exit")      # let go of what it holds
         if get("owners"):
@@ -2382,18 +2558,21 @@ def main():
     if lock is None:
         log.error("another rg35xxh-inputd still runs; not starting a second one")
         sys.exit(1)
-    # Until the main loop installs its own handlers: SIGTERM during start-up still exits through
-    # cleanup (Python's default would just die). The object exists before __init__ runs, so a
-    # half-started daemon is cleaned up too.
-    def early_exit(sig, _frame):
-        log.info("%s during start-up: clean exit", signal.Signals(sig).name)
-        sys.exit(0)
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, early_exit)
     d = Daemon.__new__(Daemon)
+
+    # Never raise between uploading an effect and saving its id, or during cleanup. GLib
+    # queues requests until the loop runs. A stop also cuts short the device discovery wait.
+    def early_exit(sig, _frame):
+        d.stopping = True
+
     try:
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, early_exit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, d._recenter)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, d._request_bt)
         d.__init__()
-        d.run()
+        if not d.stopping:
+            d.run()
     finally:
         d.cleanup()
         lock.close()

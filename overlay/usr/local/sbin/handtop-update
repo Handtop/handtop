@@ -1300,9 +1300,17 @@ def archive_info(opts, held, hashes=True, what=("dist-upgrade",)):
     p = run(["apt-get", "-qq", "--print-uris", "-o", "Dir::Cache::archives=" + EMPTY] + opts
             + list(what), timeout=300)
     rmtree(EMPTY)
+    res = uri_archives(p.stdout)
+    if hashes and res:
+        add_sha256(res, opts)
+    return res
+
+
+def uri_archives(text):
+    """Archive names, versions, architectures and sizes from apt-get --print-uris."""
     res = {}
     from urllib.parse import unquote
-    for line in p.stdout.splitlines():
+    for line in text.splitlines():
         m = re.match(r"^'(\S+)' (\S+) (\d+)", line)
         if not m:
             continue
@@ -1312,8 +1320,6 @@ def archive_info(opts, held, hashes=True, what=("dist-upgrade",)):
             continue
         res[(parts[0], unquote(parts[1]), parts[2])] = {"file": fname, "size": int(m.group(3)),
                                                          "algo": "sha256", "hash": None}
-    if hashes and res:
-        add_sha256(res, opts)
     return res
 
 
@@ -1354,6 +1360,36 @@ def verify_files(packages, where):
         raise Fail("downloaded files missing or damaged: %s; download again" % ", ".join(bad))
 
 
+def payload_ok(path):
+    """Old workers computed their own hash, even for a short archive with readable control data.
+    Read the entire data member without unpacking it onto the card or buffering it in memory."""
+    try:
+        p = subprocess.run(["timeout", "-k", "5", "30", "dpkg-deb", "--fsys-tarfile", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40, env=APT_ENV)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def backup_problem(manifest, where):
+    """A cheap size check for known payloads. Only an inherited backup needs a full read."""
+    if not manifest or not manifest.get("complete") or not manifest.get("packages"):
+        return "the release kept for going back is incomplete"
+    for item in manifest["packages"]:
+        path = os.path.join(where, item["file"])
+        try:
+            info = os.lstat(path)
+            if stat.S_ISREG(info.st_mode):
+                if manifest.get("payloads_checked") and info.st_size == item.get("size"):
+                    continue
+                if not manifest.get("payloads_checked") and sha256(path) == item["hash"] and payload_ok(path):
+                    continue
+        except OSError:
+            pass
+        return "missing or damaged package for going back: %s" % item["name"]
+    return None
+
+
 def rollback_set(have):
     """Packages to keep for going back: Handtop's own (but the keyring) and Handtop's FFmpeg build."""
     names = [n for n in have if is_handtop(n) and n not in NEVER_ROLLED_BACK]
@@ -1365,44 +1401,53 @@ def stage_previous(plan_id, opts, need_mb=0):
     """Download the installed release into previous.next (previous/ stays as it is until the
     install starts). Returns its manifest. need_mb: what the plan itself needs on top; the space for
     both is checked before this download starts (review 2026-11-26 #54)."""
+    tmp = NEXT + ".tmp"
+    try:
+        return _stage_previous(plan_id, opts, need_mb, tmp)
+    finally:
+        rmtree(tmp)
+
+
+def _stage_previous(plan_id, opts, need_mb, tmp):
     have = installed()
     names = rollback_set(have)
-    tmp = NEXT + ".tmp"
     rmtree(tmp)
     os.makedirs(tmp)
     stage_for_apt(tmp)
     want = ["%s=%s" % (n, have[n]) for n in names]
-    if want:
-        uris = run(["apt-get", "download", "--print-uris", "-q"] + opts + want, timeout=300, check=False, cwd=tmp)
-        if uris.returncode != 0:
-            rmtree(tmp)
-            raise Fail("can't find the installed release's packages to keep for going back: %s"
-                       % uris.stdout.strip()[-300:])
-        prev_mb = sum(int(m.group(1)) for m in re.finditer(r"^'\S+' \S+ (\d+)", uris.stdout, re.M)) / 1e6
-        mb, inodes = free_space(STATE)
-        if mb < prev_mb + need_mb + 200 or inodes < MIN_INODES:
-            rmtree(tmp)
-            raise Fail("not enough free space to keep the current release for going back and install the "
-                       "update (%d MB free, %d MB needed)" % (mb, prev_mb + need_mb + 200))
+    if not want:
+        raise Fail("no installed release to keep for going back")
+    uris = run(["apt-get", "download", "--print-uris", "-q"] + opts + want, timeout=300, check=False, cwd=tmp)
+    if uris.returncode != 0:
+        raise Fail("can't find the installed release's packages to keep for going back: %s"
+                   % uris.stdout.strip()[-300:])
+    info = uri_archives(uris.stdout)
+    if len(info) != len(names) or {(n, v) for n, v, a in info} != {(n, have[n]) for n in names}:
+        raise Fail("can't identify every installed package to keep for going back")
+    prev_mb = sum(i["size"] for i in info.values()) / 1e6
+    mb, inodes = free_space(STATE)
+    if mb < prev_mb + need_mb + 200 or inodes < MIN_INODES:
+        raise Fail("not enough free space to keep the current release for going back and install the "
+                   "update (%d MB free, %d MB needed)" % (mb, prev_mb + need_mb + 200))
+    # A failed transfer can leave a .deb whose control fields are still readable.
+    # Use the signed index for the digest, just as for the forward download.
+    add_sha256(info, opts)
     p = download_archives(["apt-get", "download", "-q"] + opts + want, "keep",
-                          timeout=1800, check=False, cwd=tmp) if want else None
+                          timeout=1800, check=False, cwd=tmp)
+    if p.returncode:
+        raise Fail("could not download the installed release to keep for going back")
     os.chown(tmp, 0, 0)
-    pkgs, missing = [], []
-    for n in names:
-        f = [x for x in os.listdir(tmp) if x.startswith(n + "_") and x.endswith(".deb")]
-        if not f:
-            missing.append(n)
-            continue
-        path = os.path.join(tmp, f[0])
+    pkgs = []
+    for (name, version, arch), entry in sorted(info.items()):
+        path = os.path.join(tmp, entry["file"])
+        if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path) != entry["size"]:
+            raise Fail("missing or incomplete package for going back: %s" % name)
         os.chown(path, 0, 0)
-        ver = run(["dpkg-deb", "-f", path, "Version"], timeout=60).stdout.strip()
-        if ver != have[n]:
-            missing.append(n)
-            continue
-        pkgs.append({"name": n, "version": ver, "file": f[0], "algo": "sha256", "hash": sha256(path)})
+        pkgs.append(dict(entry, name=name, version=version, arch=arch))
+    verify_files(pkgs, tmp)
     manifest = {"for_plan": plan_id, "release": have.get("handtop"), "packages": pkgs,
-                "complete": not missing and bool(pkgs), "missing": missing,
-                "warnings": [l for l in (p.stdout.splitlines() if p else []) if l.startswith(("W:", "E:"))]}
+                "complete": True, "missing": [], "payloads_checked": True,
+                "warnings": [l for l in p.stdout.splitlines() if l.startswith(("W:", "E:"))]}
     write_json(tmp + "/manifest.json", manifest)
     rmtree(NEXT)
     os.rename(tmp, NEXT)
@@ -1642,14 +1687,16 @@ def shown_steps():
 def download_archives(cmd, step="fetch", timeout=3600, **kw):
     if not _showing:
         return run(cmd, timeout=timeout, **kw)
+    show_step(step)
     try:
         fd = os.memfd_create("handtop-apt-download")
     except (AttributeError, OSError):
-        show_step(step)
         return run(cmd, timeout=timeout, **kw)
     try:
         return run(cmd, timeout=timeout, progress=DownloadProgress(fd, step), **kw)
     finally:
+        if step == "keep":
+            show_step(step)             # the remaining checks have no percentage
         try:
             os.close(fd)
         except OSError:
@@ -1693,6 +1740,16 @@ def cmd_download():
         refuse_if_migration_kept()
         if our_marker():
             raise Fail("an update is scheduled: cancel it first")
+        try:
+            os.lstat(PLAN)
+        except FileNotFoundError:
+            pass
+        else:
+            raise Fail("an update is already downloaded: cancel it first")
+        # A cut before plan.json can leave both staging directories full. Reclaim
+        # them before the space check, never while a plan could still need them.
+        rmtree(NEXT + ".tmp")
+        rmtree(NEXT)
         chk = read_json(CHECKED) or {}
         if not (chk.get("ok") or chk.get("planned")) or time.time() - chk.get("time", 0) > CHECK_MAX_AGE:
             raise Fail("check for updates first")
@@ -1711,7 +1768,6 @@ def cmd_download():
                 "size_mb": round(total, 1),
                 # installed as dependencies (or new ones a dist-upgrade pulls in): auto after the install
                 "auto": sorted(p["name"] for p in pkgs if p["name"] in autos or not p["old"])}
-        rmtree(NEXT)
         if any(is_handtop(p["name"]) or p["name"] in FFMPEG_FAMILY + FFMPEG_DEV for p in pkgs):
             show_step("keep")
             # Plain apt options: the pins of a Debian-only plan must not stop this download.
@@ -1730,7 +1786,9 @@ def cmd_download():
             # must still fit after it (a Debian update can break what an older Handtop needs). Not a
             # reason to hold back Debian's updates: the app says going back won't work afterwards.
             kept = read_json(PREVIOUS + "/manifest.json")
-            reason = trial_rollback(plan, kept, PREVIOUS) if kept and kept.get("complete") else None
+            reason = None
+            if kept and kept.get("complete"):
+                reason = backup_problem(kept, PREVIOUS) or trial_rollback(plan, kept, PREVIOUS)
             plan["rollback"] = {"needed": False, "possible": True, "reason": None, "no_predecessor": False,
                                 "kept_after": reason}
         write_json(PLAN, plan)
@@ -2679,7 +2737,7 @@ def forget_plan():
     remove_marker()
     for p in (PLAN, SCHEDULE, CHANGED):
         unlink(p)
-    for d in (CACHE, LISTS, FROZEN_CACHE, PREFS, NEXT):
+    for d in (CACHE, LISTS, FROZEN_CACHE, PREFS, NEXT, NEXT + ".tmp"):
         rmtree(d)
 
 
@@ -2796,6 +2854,19 @@ def cmd_status():
     prev = read_json(PREVIOUS + "/manifest.json")
     result = read_json(RESULT)
     verified = last_verification()
+    if backup_problem(prev, PREVIOUS):
+        prev = None
+        if result and result.get("rollback_available"):
+            result["rollback_available"] = False
+    if plan and plan.get("rollback", {}).get("needed") and plan["rollback"].get("possible"):
+        staged = read_json(NEXT + "/manifest.json")
+        reason = None
+        if staged and staged.get("for_plan") == plan["id"]:
+            reason = backup_problem(staged, NEXT)
+        elif not prev or prev.get("for_plan") != plan["id"]:
+            reason = "the release kept for going back is missing"
+        if reason:
+            plan["rollback"].update(possible=False, reason=reason)
     target = next((p.get("new") for p in (plan or {}).get("packages", [])
                    if p.get("name") == "handtop"), None)
     out({"downloaded": bool(plan), "kind": plan.get("kind") if plan else None,
@@ -2879,7 +2950,11 @@ def check_kept_release(plan):
             if not m.get("complete"):
                 raise Fail("the release kept for going back is incomplete (%s): download again"
                            % ", ".join(m.get("missing") or []))
-            verify_files(m["packages"], where)
+            problem = backup_problem(m, where)
+            if problem:
+                raise Fail(problem + ": download again")
+            if m.get("payloads_checked"):     # inherited files were just hashed above
+                verify_files(m["packages"], where)
             return
     raise Fail("the release kept for going back is missing: download again")
 
@@ -3027,6 +3102,9 @@ def install_recovery(plan, log, budget):
     moved = [p["name"] for p in kept["packages"] if p["name"] not in mine and healthy.get(p["name"]) != p["version"]]
     if moved:
         raise Drift("%s changed since going back was requested: nothing changed" % ", ".join(moved[:6]))
+    problem = backup_problem(kept, PREVIOUS)
+    if problem:
+        raise Drift(problem)
     budget(1200 + 3600 + 1200)                   # enough time left for the whole of it, or nothing starts
     mark_changed(plan)
     run(["dpkg"] + CONF + ["--configure", "-a"], timeout=budget(1200), log=log, check=False)
@@ -3131,7 +3209,7 @@ def _cleanup(c):
         for f in (CHANGED, LATER_EDITS):
             if (read_json(f) or {}).get("plan") in (None, c.get("plan")):
                 unlink(f)
-        for d in (LISTS, FROZEN_CACHE, PREFS, NEXT) + ((CACHE,) if c.get("ok") else ()):
+        for d in (LISTS, FROZEN_CACHE, PREFS, NEXT, NEXT + ".tmp") + ((CACHE,) if c.get("ok") else ()):
             rmtree(d)
     fsync_dir(STATE)
     unlink(CLEANUP)
@@ -3357,6 +3435,16 @@ def cmd_boot_check():
                     os.chmod(keep + ".new", 0o755)
                     os.rename(keep + ".new", keep)
         fsync_dir(LKG)
+        # Check an inherited set once under the lock. A failed check can be retried
+        # on request, without reading a broken backup on every normal boot.
+        path = PREVIOUS + "/manifest.json"
+        kept = read_json(path)
+        if kept and kept.get("complete") and "payloads_checked" not in kept:
+            kept["payloads_checked"] = backup_problem(kept, PREVIOUS) is None
+            if kept["payloads_checked"]:
+                for item in kept["packages"]:
+                    item["size"] = os.path.getsize(os.path.join(PREVIOUS, item["file"]))
+            write_json(path, kept)
     return 0
 
 

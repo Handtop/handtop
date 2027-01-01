@@ -36,9 +36,9 @@ def test_missing_profile_uses_h_controls(monkeypatch):
 
 
 def test_buttons_and_actions_match_available_hardware():
-    assert actions.button_actions("y", 2) == actions.SIMPLE
-    assert actions.button_actions("up", 2) == [("pointer", "Move the pointer")] + actions.SIMPLE
-    for sticks in (0, 1):                     # no scroll stick: the scroll button is offered
+    assert actions.button_actions("y", 2) == [actions.SCROLL_MODIFIER] + actions.SIMPLE
+    assert actions.button_actions("up", 2) == [("pointer", "Move the pointer"), actions.SCROLL_MODIFIER] + actions.SIMPLE
+    for sticks in (0, 1):
         assert actions.button_actions("y", sticks) == [
             ("scroll_modifier", "Hold to scroll"),
         ] + actions.SIMPLE

@@ -2,18 +2,20 @@
 # handtop-media play-pause|play|pause|stop|next|previous
 # The media keys of a keyboard, and the same actions on the handheld's buttons (labwc's rc.xml).
 # Any player that offers MPRIS follows: Music, Videos, Chromium. With several open: the one that
-# plays, else the first paused one. (Headphones reach the players on their own, through BlueZ's
+# plays, else the first paused one. Play also starts a song you stopped in Music. (Headphones reach the players on their own, through BlueZ's
 # mpris-proxy.)
 case "${1:-}" in
   play-pause|play|pause|stop|next|previous) ;;
   *) echo "usage: handtop-media play-pause|play|pause|stop|next|previous" >&2; exit 2 ;;
 esac
-paused=
+paused='' stopped=''
 for p in $(playerctl -l 2>/dev/null); do
   case "$(playerctl -p "$p" status 2>/dev/null)" in
     Playing) exec playerctl -p "$p" "$1" ;;
     Paused) paused=${paused:-$p} ;;
+    Stopped) case "$p:$1" in handtop_music*:play|handtop_music*:play-pause) stopped=$p ;; esac ;;
   esac
 done
-[ -n "$paused" ] || exit 0
-exec playerctl -p "$paused" "$1"
+player=${paused:-$stopped}
+[ -n "$player" ] || exit 0
+exec playerctl -p "$player" "$1"

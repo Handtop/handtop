@@ -2,6 +2,7 @@
 import sys
 import tempfile
 import threading
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -314,6 +315,7 @@ class App:
 
     def home(self):
         self.draft = None
+        self.collecting = self.after_collect = None
         self.event_lines = ()
         page = self._show("home", "Reporter", self.window.destroy)
         page.put(styled(label("Thank you for helping make Handtop better. Reports become public GitHub issues."),
@@ -431,21 +433,24 @@ class App:
 
     def _collect(self, kind):
         self.collecting = kind
+        draft = self.draft
         stats = {}
 
         def done(collected):
+            # Back can start another report of the same kind while this one is still collecting.
+            if self.draft is not draft:
+                return
             self.collecting = None
-            if self.kind == kind and self.draft is not None:
-                if collected is not None:
-                    for key in ("device", "failed_units", "events"):
-                        if key in collected:
-                            self.draft[key] = collected[key]
-                    if not self.draft["title"]:
-                        self.draft["title"] = collected["title"]
-                        if self.view == "details":
-                            self.title_entry.set_text(collected["title"])
-                    self.event_lines = tuple(event["line"] for event in self.draft.get("events", ()))
-                    self.stats = stats
+            if collected is not None:
+                for key in ("device", "failed_units", "events"):
+                    if key in collected:
+                        draft[key] = collected[key]
+                if not draft["title"]:
+                    draft["title"] = collected["title"]
+                    if self.view == "details":
+                        self.title_entry.set_text(collected["title"])
+                self.event_lines = tuple(event["line"] for event in draft.get("events", ()))
+                self.stats = stats
             self._show_collect_status()
             after, self.after_collect = self.after_collect, None
             if after is not None and self.view == "collecting":
@@ -556,7 +561,9 @@ class App:
         if problems:
             page.put(label("This report can't be sent: " + "; ".join(problems))).show()
             return
-        title, body, labels = render.render(self.draft)
+        # Submit the very copy we render, including the nested, editable log rows.
+        report = deepcopy(self.draft)
+        title, body, labels = render.render(report)
         page.put(styled(label(NOTICE.format(thing=NOTICE_THING[self.kind])), "rp-card"))
         self._private_notice(page)
         toggle = Gtk.Box(spacing=8)
@@ -566,7 +573,7 @@ class App:
         page.put(toggle)
         # The box holds exactly what gets published, in either view.
         issue = page.put(styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "rp-issue"))
-        formatted = self._formatted(title, labels)
+        formatted = self._formatted(report, title, labels)
         issue.add(formatted)
         exact = mono(title + "\n\n" + body)
         exact.set_no_show_all(True)
@@ -577,7 +584,7 @@ class App:
             exact.set_visible(widget.get_active())
 
         switch.connect("notify::active", switched)
-        page.advance("Submit as public issue", self._submit)
+        page.advance("Submit as public issue", lambda: self._submit(report))
         page.show_all()
 
     def _private_notice(self, page):
@@ -599,13 +606,16 @@ class App:
         card = styled(Gtk.Box(spacing=10), "rp-banner")
         card.pack_start(Gtk.Image.new_from_icon_name("dialog-warning-symbolic", Gtk.IconSize.LARGE_TOOLBAR),
                         False, False, 0)
-        card.pack_start(label(f"Your text seems to contain {listed}. Anyone will be able to read it."), True, True, 0)
-        card.pack_end(button("Take it out", replace), False, False, 0)
+        message = f"Your text seems to contain {listed}. Anyone will be able to read it."
+        if any(cleaned[field] != self.draft[field] for field in cleaned):
+            card.pack_end(button("Take it out", replace), False, False, 0)
+        else:
+            message += " Go back to edit it."
+        card.pack_start(label(message), True, True, 0)
         page.put(card)
 
-    def _formatted(self, title, labels):
+    def _formatted(self, draft, title, labels):
         """The issue roughly as GitHub shows it: title, description, device table, events."""
-        draft = self.draft
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.add(styled(label(title), "rp-heading"))
         box.add(label(draft["text"]) if draft["text"] else styled(label("No description."), "rp-dim"))
@@ -643,8 +653,7 @@ class App:
             heads.append(event)
         return heads
 
-    def _submit(self):
-        report = dict(self.draft)
+    def _submit(self, report):
         # Back goes home, not to the preview: once saved, the report is sent even if the user leaves.
         page = self._show("sending", "Sending report", self.home)
         page.wait("Saving and sending…")

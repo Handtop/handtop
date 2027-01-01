@@ -190,13 +190,39 @@ USER_GROUPS = {
 }
 
 
-def maintainer_scripts(pkg, paths, unit_policy):
+# These defaults would stay active as obsolete conffiles on releases without the
+# matching scripts. The outgoing postrm runs after unpack, before dpkg records
+# obsolete files. A missing path then installs normally on the next upgrade.
+AUDIO_DEFAULTS = {
+    "/etc/alsa-card-profile/mixer/paths/analog-output-headphones.conf",
+    "/etc/alsa-card-profile/mixer/paths/analog-output-speaker.conf",
+    *("/etc/wireplumber/wireplumber.conf.d/" + name + ".conf" for name in (
+        "51-handtop-hdmi", "52-handtop-headset", "53-handtop-take-over",
+        "54-handtop-mono", "55-handtop-status", "56-handtop-volume", "57-handtop-bluetooth-midi")),
+}
+
+
+def maintainer_scripts(pkg, paths, unit_policy, root=os.path.join(TOP, "overlay")):
     owners = audit.diversion_owners()
     divs = [(p, owners[p]) for p, k in audit.diversions().items() if k == pkg]
     out = {}
     if divs:
         out["preinst"] = script(divert_script(pkg, divs, "install|upgrade", DIVERT_PRE))
         out["postrm"] = script(divert_script(pkg, divs, "purge|abort-install|disappear", DIVERT_POST))
+    defaults = AUDIO_DEFAULTS.intersection(paths)
+    if defaults and pkg == "handtop-core":
+        body = """if [ "$1" = upgrade ] && dpkg --compare-versions "$2" le 0.6.5; then
+    while read -r hash file; do
+        p=${DPKG_ROOT:-}$file
+        if [ -f "$p" ] && [ ! -L "$p" ] && [ "$(sha256sum < "$p" | cut -d' ' -f1)" = "$hash" ]; then
+            rm -f -- "$p"
+        fi
+    done <<'DEFAULTS'
+"""
+        for p in sorted(defaults):
+            with open(root + p, "rb") as f:
+                body += "%s %s\n" % (hashlib.sha256(f.read()).hexdigest(), p)
+        out["postrm"] = out.get("postrm", script("")) + body + "DEFAULTS\nfi\n"
     mine = [u for u, pol in unit_policy.items() if pol == "enable" and "/etc/systemd/system/" + u in paths]
     user = [u for u, pol in unit_policy.items() if pol == "enable-user" and "/etc/systemd/user/" + u in paths]
     sudoers = [p for p in paths if p.startswith("/etc/sudoers.d/")]
@@ -286,7 +312,7 @@ def build(root, outdir, version, pkg, paths, unit_policy):
     if conffiles:
         with open(os.path.join(d, "conffiles"), "w") as f:
             f.write("\n".join(conffiles) + "\n")
-    for name, body in maintainer_scripts(pkg, paths, unit_policy).items():
+    for name, body in maintainer_scripts(pkg, paths, unit_policy, tree).items():
         with open(os.path.join(d, name), "w") as f:
             f.write(body)
         os.chmod(os.path.join(d, name), 0o755)

@@ -1,10 +1,10 @@
 -- Handtop: says where sound plays now, for the taskbar button and the notifications.
 --
 -- Writes the metadata "handtop-sound" whenever something changed:
---   output     kind (speaker, headphones, display, bluetooth, usb, other) and node name
+--   output     kind and the route notice captured at the change
 --   muted      1 or 0
 --   level      the volume: 0 (0 %), 1 (up to 30 %), 2 (up to 70 %) or 3
---   recording  the apps' streams while they hold a Bluetooth headset in call mode, or nothing
+--   recording  the running apps linked to a headset microphone in call mode
 -- handtop-sound-status follows it with one small pw-metadata, so nothing has to keep reading all of
 -- PipeWire's state. See docs/apps/sound.md.
 
@@ -27,6 +27,10 @@ local streams = ObjectManager { Interest { type = "node",
     Constraint { "media.class", "=", "Stream/Input/Audio", type = "pw-global" } } }
 local devices = ObjectManager { Interest { type = "device",
     Constraint { "media.class", "=", "Audio/Device", type = "pw-global" } } }
+local sources = ObjectManager { Interest { type = "node",
+    Constraint { "media.class", "=", "Audio/Source", type = "pw-global" } } }
+local links = ObjectManager { Interest { type = "link" } }
+local last_recorders = nil
 local defaults = ObjectManager { Interest { type = "metadata",
     Constraint { "metadata.name", "=", "default" } } }
 
@@ -97,60 +101,146 @@ local function level_of (node, device)
   return false, 3
 end
 
-local function update ()
+-- Walk active links back through any capture filters to a headset in call mode.
+local function recording_apps ()
+  local calls, microphones, peers, filters = {}, {}, {}, {}
+  for sink in sinks:iterate () do
+    local p = sink.properties
+    if p["api.bluez5.profile"] == "headset-head-unit" and p["device.id"] then
+      calls[p["device.id"]] = true
+    end
+  end
+  local ids, names, seen = {}, {}, {}
+  if not next (calls) then return ids, names end
+  for source in sources:iterate () do
+    microphones[source["bound-id"]] = source.properties
+  end
+  for link in links:iterate () do
+    local p = link.properties
+    local input, output = tonumber (p["link.input.node"]), tonumber (p["link.output.node"])
+    if input and output and link.state == "active" then
+      peers[input] = peers[input] or {}
+      peers[input][output] = true
+    end
+  end
+  for stream in streams:iterate () do
+    local group = stream.properties["node.link-group"]
+    if group and stream.state == "running" and not cutils.parseBool (stream.properties["stream.monitor"]) then
+      filters[group] = filters[group] or {}
+      table.insert (filters[group], stream["bound-id"])
+    end
+  end
+  local function headset_peer (id, visited)
+    if visited[id] then return false end
+    visited[id] = true
+    for peer in pairs (peers[id] or {}) do
+      local p = microphones[peer]
+      if p then
+        if calls[p["device.id"]] and (p["device.api"] == "bluez5" or p["bluez5.loopback"] == "true") then
+          return true
+        end
+        for _, input in ipairs (filters[p["node.link-group"]] or {}) do
+          if headset_peer (input, visited) then return true end
+        end
+      end
+    end
+    return false
+  end
+  for stream in streams:iterate () do
+    local p = stream.properties
+    if stream.state == "running" and p["node.name"] ~= OURS and not p["node.link-group"]
+        and not cutils.parseBool (p["stream.monitor"]) and not cutils.parseBool (p["stream.capture.sink"])
+        and headset_peer (stream["bound-id"], {}) then
+      local name = p["application.name"] or p["application.process.binary"] or "An app"
+      table.insert (ids, tostring (p["object.serial"] or stream["bound-id"]))
+      if not seen[name] then
+        table.insert (names, name)
+        seen[name] = true
+      end
+    end
+  end
+  table.sort (ids)
+  table.sort (names)
+  return ids, names
+end
+
+local function update_output ()
   local name = default_name ("default.audio.sink")
   local node = name and sinks:lookup { Constraint { "node.name", "=", name } }
-  if node and last and last.bluetooth and last.name ~= name and held ~= "over" then
+  if last and last.bluetooth and (not node or last.name ~= name) and held ~= "over" then
     -- A headset changing its mode takes its output away for a moment. Sound didn't move then: the
     -- headset is still there and still the one that was chosen.
     local there = devices:lookup { Constraint { "device.name", "=", last.device } }
     local chosen = default_name ("default.configured.audio.sink")
-    if there and chosen and chosen:find ("bluez_output", 1, true) and node.properties ["device.api"] ~= "bluez5" then
-      held = held or Core.timeout_add (HOLD, function () held = "over"; update (); return false end)
-      return
+    local function headset_name (s)
+      return s and s:match ("^(bluez_output%..+)%.%d+$")
     end
+    local family = headset_name (last.name)
+    if there and (chosen == last.name or (family and headset_name (chosen) == family))
+        and (not node or node.properties ["device.api"] ~= "bluez5") then
+      held = held or Core.timeout_add (HOLD, function () held = "over"; update_output (); return false end)
+    else
+      if held then held:destroy () end
+      held = nil
+    end
+  else
+    if held and held ~= "over" then held:destroy () end
+    held = nil
   end
-  if held and held ~= "over" then
-    held:destroy ()
-  end
-  held = nil
-  if node then
+  if node and not held then
     local device = device_of (node)
+    if node.properties["device.id"] and not device then return end
     local kind = kind_of (node, device)
-    last = { name = name, bluetooth = kind == "bluetooth",
-             device = device and device.properties ["device.name"] or "" }
-    publish ("output", kind .. " " .. name)
+    local props = device and device.properties or {}
+    local key = kind == "bluetooth" and props["device.name"] or name
     local muted, level = level_of (node, device)
+    if not last or last.key ~= key or last.kind ~= kind then
+      local label = props["device.description"] or node.properties["node.description"] or kind
+      local event = Json.Object { kind = kind, key = key, name = label, muted = muted, time = os.time () }
+      publish ("output", kind .. " " .. event:to_string ())
+    end
+    last = { name = name, key = key, kind = kind, bluetooth = kind == "bluetooth",
+             device = props["device.name"] or "" }
     publish ("muted", muted and "1" or "0")
     publish ("level", tostring (level))
+  elseif not node and not held and last then
+    last = nil
+    publish ("output", "none " .. Json.Object { kind = "none", time = os.time () }:to_string ())
+    publish ("muted", "1")
+    publish ("level", "0")
   end
+end
 
-  local call, recording = false, {}
-  for sink in sinks:iterate () do
-    call = call or sink.properties ["api.bluez5.profile"] == "headset-head-unit"
+local function update_recording ()
+  local ids, names = recording_apps ()
+  local identity = table.concat (ids, " ")
+  if identity ~= last_recorders then
+    last_recorders = identity
+    publish ("recording", Json.Object { streams = Json.Array (ids), recorders = Json.Array (names),
+                                       time = os.time () }:to_string ())
   end
-  for stream in streams:iterate () do
-    if call and stream.properties ["node.name"] ~= OURS and not stream.properties ["node.link-group"] then
-      table.insert (recording, tostring (stream ["bound-id"]))
-    end
-  end
-  table.sort (recording)
-  publish ("recording", #recording > 0 and table.concat (recording, " ") or nil)
 end
 
 -- Several changes come together; look once they have.
 local function changed ()
-  pending = pending or Core.timeout_add (150, function () pending = nil; update (); return false end)
+  pending = pending or Core.timeout_add (150, function ()
+    pending = nil
+    update_output ()
+    update_recording ()
+    return false
+  end)
 end
 
 status:activate (Features.ALL, function (_, e)
   if e then
-    log:warning ("handtop-sound: " .. tostring (e))
+    log:warning ("Could not publish sound status")
     return
   end
-  for _, om in ipairs { sinks, streams, devices } do
+  for _, om in ipairs { sinks, streams, devices, sources, links } do
     om:connect ("object-added", function (_, object)
-      if om ~= streams then
+      if om == streams or om == links then
+        object:connect ("state-changed", update_recording)
+      elseif om ~= sources then
         object:connect ("params-changed", changed)
       end
       changed ()
@@ -158,10 +248,19 @@ status:activate (Features.ALL, function (_, e)
     om:connect ("object-removed", changed)
   end
   defaults:connect ("object-added", function (_, metadata)
-    metadata:connect ("changed", changed)
+    metadata:connect ("changed", function (_, _, key)
+      if key == "default.audio.sink" then
+        local name = default_name (key)
+        if name and sinks:lookup { Constraint { "node.name", "=", name } } then
+          update_output ()
+          return
+        end
+      end
+      changed ()
+    end)
     changed ()
   end)
-  for _, om in ipairs { defaults, devices, sinks, streams } do
+  for _, om in ipairs { defaults, devices, sinks, streams, sources, links } do
     om:activate ()
   end
 end)

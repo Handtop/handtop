@@ -27,12 +27,31 @@ def main():
         displays.on_gone()
     elif command == "display-connected":
         from handtop_sound import displays
-        held = lock("handtop-sound-display.lock")         # a display that reconnects is asked about once
-        if held is not None:
-            displays.on_connected()
+        # Two TVs share one HDMI card. Silence a previous Yes even if the old
+        # question is still open or the new picker never closes.
+        display = displays.connected()
+        if display and display[2] and not displays.choices().get(display[0]):
+            displays.turn_off(display[0])
+        # Leave one pending event before trying the lock. Check again after releasing it
+        # so a plug during the question or just as we exit is never dropped.
+        pending = os.path.join(RUN, "handtop-sound-display.pending")
+        open(pending, "a").close()
+        while os.path.exists(pending):
+            held = lock("handtop-sound-display.lock")
+            if held is None:
+                return
+            try:
+                try:
+                    os.unlink(pending)
+                except FileNotFoundError:
+                    return
+                displays.on_connected()
+            finally:
+                os.close(held)
     elif command == "changed":
-        from handtop_sound import notify
-        notify.changed(quiet="--quiet" in sys.argv)
+        from handtop_sound import displays, notify
+        if not displays.reconcile(RUN):
+            notify.changed(quiet="--quiet" in sys.argv)
     else:
         from handtop_sound.app import run
         if command is None and lock("handtop-sound.lock") is None:

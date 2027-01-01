@@ -1,10 +1,12 @@
 [Unit]
 Description=Handheld hardware setup (governors, GPU clock, LEDs, rumble, audio codec)
 After=systemd-modules-load.service sound.target
-Before=display-manager.service
+Before=getty@tty1.service display-manager.service
 
 [Service]
-Type=oneshot
+# Only the mixer has to finish before login. Let optional setup run alongside it.
+Type=exec
+ExecStartPre=-/usr/bin/timeout --verbose -k 0.2s 1s /usr/local/sbin/rg35xxh-hwinit codec
 ExecStart=/usr/local/sbin/rg35xxh-hwinit
 RemainAfterExit=yes
 

@@ -1,4 +1,5 @@
 """handtop-stick-lights: what it sends to the lights around the sticks, and when."""
+import fcntl
 import importlib.machinery
 import importlib.util
 import os
@@ -9,6 +10,7 @@ import sys
 import termios
 import tty
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -130,11 +132,68 @@ def test_a_model_without_lights_and_a_port_that_is_missing(lights, tmp_path, cap
     (tmp_path / "SYS/class/tty/ttyS2").unlink()
     assert lights.tool.main(["set", "on", "steady", "5", "60", "ff5000", "0000ff", "red"]) == 1
     assert "no serial port 5001400.serial" in capsys.readouterr().err
-    (tmp_path / "SYS/class/leds/rgb:kbd_backlight/brightness").unlink()
-    lights.saved.unlink()
+    led = tmp_path / "SYS/class/leds/rgb:kbd_backlight/brightness"
+    assert led.read_text().strip() == "0"
+    assert not lights.saved.exists()
+    led.unlink()
+    keyboard = tmp_path / "SYS/class/leds/usb:kbd_backlight/brightness"
+    keyboard.parent.mkdir()
+    keyboard.write_text("47")
     for argv in (["apply"], ["low"], ["set", "on", "steady", "5", "60", "ff5000", "0000ff", "red"]):
         assert lights.tool.main(argv) == 0
     assert not lights.saved.exists()
+    assert keyboard.read_text() == "47"
+
+
+def test_retry_after_serial_failure(lights, monkeypatch):
+    lights("set", "on", "steady", "5", "60", "ff5000", "0000ff", "red")
+    lights("low")
+    def failed_send(*args):
+        raise OSError("no port")
+
+    with monkeypatch.context() as m:
+        m.setattr(lights.tool, "send", failed_send)
+        assert lights.tool.main(["normal"]) == 1
+        assert Path(lights.tool.led()).read_text().strip() == "0"
+    assert lights("normal") == ("1", [reference(60, LEFT, RIGHT)] * 2)
+    assert lights("normal") == ("1", [])
+
+
+def test_serial_setup_failure_keeps_the_previous_choice(lights, monkeypatch):
+    lights("set", "off", "steady", "5", "60", "ff5000", "0000ff", "red")
+    before = lights.saved.read_text()
+
+    def broken(*args):
+        raise termios.error(5, "Input/output error")
+
+    monkeypatch.setattr(termios, "tcsetattr", broken)
+    assert lights.tool.main(["set", "on", "steady", "5", "60", "ff5000", "0000ff", "red"]) == 1
+    assert Path(lights.tool.led()).read_text().strip() == "0"
+    assert lights.saved.read_text() == before
+
+
+def test_first_send_can_already_trigger_a_fresh_apply(lights, monkeypatch):
+    # Suspend may interrupt the very first edit, before there is a saved file.
+    send = lights.tool.send
+
+    def first(*args):
+        assert not lights.saved.exists()
+        assert lights.saved.with_suffix(".new").exists()
+        send(*args)
+
+    monkeypatch.setattr(lights.tool, "send", first)
+    lights("set", "on", "steady", "5", "60", "ff5000", "0000ff", "red")
+    assert lights.saved.exists() and not lights.saved.with_suffix(".new").exists()
+
+
+def test_lock_is_private_and_a_busy_owner_has_a_deadline(lights, monkeypatch):
+    def busy(fd, flags):
+        assert flags & fcntl.LOCK_NB
+        raise BlockingIOError()
+    monkeypatch.setattr(fcntl, "flock", busy)
+    assert lights.tool.main(["low"]) == 1
+    assert (lights.run / "handtop-stick-lights.lock").stat().st_mode & 0o077 == 0
+    assert not (lights.run / "handtop-stick-lights-low").exists()
 
 
 BAD = (["set"], ["set", "on", "disco", "5", "60", "ff5000", "0000ff", "red"],
@@ -183,23 +242,108 @@ def test_controls_speaks_the_same_language(lights, monkeypatch, tmp_path):
     assert all(lights.tool.parse(["on", "steady", "5", "60", colour, colour, "red"]) for _name, colour in sticklights.COLOURS)
 
 
-def test_the_low_battery_watcher_says_it_once(tmp_path):
+def run_watcher(tmp_path, sudo, steps):
     """Its own levels, and nothing when the level doesn't change."""
     supply, log = tmp_path / "supply", tmp_path / "log"
     for path, text in (("battery/capacity", "9"), ("battery/status", "Discharging"), ("axp20x-usb/online", "0")):
         (supply / path).parent.mkdir(parents=True, exist_ok=True)
         (supply / path).write_text(text + "\n")
     (tmp_path / "bin").mkdir()
-    for name, body in (("sudo", f'echo "$3" >> {log}'), ("notify-send", "exit 0")):
+    for name, body in (("sudo", sudo), ("notify-send", "exit 0"), ("sync", 'echo sync >> "$XDG_RUNTIME_DIR/log"')):
         (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
         (tmp_path / "bin" / name).chmod(0o755)
     script = (TOP / "overlay/usr/local/bin/rg35xxh-lowbattery").read_text()
     script = script.replace("/sys/class/power_supply", str(supply))
     head, tail = script.rsplit('case "${1:-}" in', 1)
     assert "--watch" in tail
-    steps = "check; check; echo 1 > {0}/axp20x-usb/online; check; check; echo 0 > {0}/axp20x-usb/online; check; " \
-            "echo 50 > {0}/battery/capacity; check\n".format(supply)
-    subprocess.run(["sh", "-c", head + steps], check=True, timeout=30, stdout=subprocess.DEVNULL,
+    # In use the next check is 30 s later. Let each fake sender exit between polls.
+    steps = """
+poll() {
+    check
+    while [ -n "${LIGHTS_PID:-}" ] && kill -0 "$LIGHTS_PID" 2>/dev/null; do sleep 0.02; done
+}
+""" + steps.replace("SUPPLY", str(supply))
+    subprocess.run(["dash", "-c", head + steps], check=True, timeout=15, stdout=subprocess.DEVNULL,
                    env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "XDG_RUNTIME_DIR": str(tmp_path),
+                        "RG35XXH_LOWBATTERY_DRYRUN": "1", "RG35XXH_LOWBATTERY_DELAY": "0",
                         "RG35XXH_POWER_CONF": "/nonexistent"})
-    assert log.read_text().split() == ["low", "normal", "low", "normal"]
+    return log.read_text().split()
+
+
+def test_the_low_battery_watcher_says_it_once(tmp_path):
+    steps = """poll; poll; echo 1 > SUPPLY/axp20x-usb/online; poll; poll
+echo 0 > SUPPLY/axp20x-usb/online; poll; echo 50 > SUPPLY/battery/capacity; poll"""
+    assert run_watcher(tmp_path, 'echo "$3" >> "$XDG_RUNTIME_DIR/log"', steps) == ["low", "normal", "low", "normal"]
+
+
+def test_stuck_lights_cannot_hold_up_shutdown(tmp_path):
+    sender = 'sleep 1; echo done >> "$XDG_RUNTIME_DIR/log"'
+    assert run_watcher(tmp_path, sender, "echo 5 > SUPPLY/battery/capacity; poll") == ["sync", "done"]
+
+
+def test_failed_battery_request_is_retried(tmp_path):
+    sender = """echo "$3" >> "$XDG_RUNTIME_DIR/log"
+[ -e "$XDG_RUNTIME_DIR/tried" ] || { touch "$XDG_RUNTIME_DIR/tried"; exit 1; }"""
+    assert run_watcher(tmp_path, sender, "poll; poll; poll") == ["low", "low"]
+
+
+@pytest.mark.parametrize("timer_fired", [False, True])
+def test_close_preserves_the_last_edit(monkeypatch, timer_fired):
+    """The GLib loop stops on destroy. No completion callback can launch the final change."""
+    import threading
+
+    timers, sent = {}, []
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def record(args, **kw):
+        sent.append(args[args.index("set") + 1])
+        if len(sent) == 1:
+            started.set()
+            release.wait(3)
+        else:
+            finished.set()
+        return subprocess.CompletedProcess(args, 0, stderr="")
+
+    def timer(ms, callback):
+        timers[1] = callback
+        return 1
+
+    glib = SimpleNamespace(timeout_add=timer, source_remove=timers.pop, idle_add=lambda *args: None)
+    gio = SimpleNamespace(SubprocessFlags=SimpleNamespace(STDERR_PIPE=1),
+                          Subprocess=SimpleNamespace(new=lambda args, flags: SimpleNamespace(
+                              communicate_utf8_async=lambda *a: threading.Thread(target=record, args=(args,)).start())))
+    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace(require_version=lambda *args: None))
+    monkeypatch.setitem(sys.modules, "gi.repository", SimpleNamespace(GLib=glib, Gio=gio, Gtk=None, Gdk=None))
+    spec = importlib.util.spec_from_file_location("lights_ui", TOP / "src/controls/handtop_controls/sticklights.py")
+    ui = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ui)
+    monkeypatch.setattr(ui, "subprocess", SimpleNamespace(run=record, Popen=record, PIPE=-1, DEVNULL=-3))
+    page = ui.StickLightsMixin()
+    page.lights = dict(ui.DEFAULT)
+    page._filling_lights = page.lights_busy = page.lights_again = False
+    page.lights_sides, page.lights_wait = ["left"], None
+    page._lights_show = lambda *args: None
+    page._lights_set(on=True)
+    timers.pop(1)()
+    try:
+        assert started.wait(2)
+        page._lights_set(on=False)
+        if timer_fired:
+            timers.pop(1)()
+        page.lights_stop()
+        assert not timers and not finished.wait(0.1)
+    finally:
+        release.set()
+    assert finished.wait(2)
+    assert sent == ["on", "off"]
+
+
+def test_late_requests_run_again_even_if_apply_is_finishing():
+    # systemd may merge a second start into the running oneshot. A restart includes a new start.
+    for name in ("usr/local/sbin/rg35xxh-lowpower", "usr/lib/systemd/system-sleep/handtop-resumed"):
+        script = (TOP / "overlay" / name).read_text()
+        assert "systemctl --no-block restart handtop-stick-lights.service" in script
+    service = (TOP / "overlay/etc/systemd/system/handtop-stick-lights.service").read_text()
+    assert "ConditionPathExists=/sys/class/leds/rgb:kbd_backlight/brightness" in service
+    assert "ConditionPathExists=|/var/lib/handtop/stick-lights.new" in service
+    assert "ConditionPathExists=|/var/lib/handtop/stick-lights" in service

@@ -14,6 +14,7 @@ handtop-desktop  /usr/local/bin/nwg-drawer
 handtop-desktop  /usr/local/bin/handtop-mpris-proxy
 handtop-desktop  /etc/systemd/user/handtop-mpris-proxy@.service
 handtop-desktop  /etc/systemd/user/mpris-proxy.service.d/handtop.conf
+handtop-desktop  /etc/systemd/user/wireplumber.service.d/handtop-sound.conf
 handtop-desktop  /usr/local/bin/rg35xxh-osd
 handtop-desktop  /usr/local/bin/handtop-seasonal
 handtop-desktop  /usr/local/bin/rg35xxh-bootsplash

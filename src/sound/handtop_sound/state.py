@@ -12,7 +12,10 @@ CALL = "headset-head-unit"
 OURS = "handtop-sound-test"                              # the name of our own streams
 # Without "restore-props" WirePlumber gives our streams the volume last used for any music, and the
 # next music ours.
-OUR_STREAM = f"{{ node.name={OURS} state.restore-props=false }}"
+STREAM_PROPS = (f"node.name={OURS} state.restore-props=false state.restore-target=false "
+                "node.dont-fallback=true node.dont-reconnect=true")
+OUR_STREAM = f"{{ {STREAM_PROPS} }}"
+METER_STREAM = f"{{ {STREAM_PROPS} stream.monitor=true }}"
 APP_NAMES = {"rg35xxh-music": "Music", "rg35xxh-videos": "Videos", "chromium": "Chromium", "vlc": "VLC",
              "mpv": "mpv", "moonlight": "Moonlight", "moonlight-qt": "Moonlight", "pw-play": "Test sound",
              "pw-cat": "Test sound", "aplay": "aplay"}
@@ -29,6 +32,13 @@ class Item:
     muted: bool = False
     active: bool = False
     call: bool = False        # a Bluetooth headset in call mode
+    serial: int | None = None  # pw-play and pw-record take object.serial, wpctl takes the node id
+    card: int | None = None    # the same Bluetooth device survives a profile change
+
+    @property
+    def target(self):
+        # The jack and speaker share even the node's serial.
+        return self.node, self.serial, self.key, self.kind, self.card
 
 
 class Graph:
@@ -144,8 +154,9 @@ def outputs(graph, display=None):
         elif device.get("device.form-factor") == "internal":
             headphones = _headphones(device_params)
             kind, label = ("headphones", "Headphones") if headphones else ("speaker", "Handheld speaker")
-        found.append(Item(key, label, kind, node, volume, muted, name == default,
-                          props.get("api.bluez5.profile") == CALL))
+        found.append(Item(key, str(label), kind, node, volume, muted, name == default,
+                          props.get("api.bluez5.profile") == CALL, props.get("object.serial"),
+                          device.get("object.serial")))
     if display is not None and not shown and graph.device(HDMI_CARD)[0] is not None:
         found.append(Item("display", display, "display"))
     order = ("speaker", "headphones", "display", "bluetooth", "usb", "other")
@@ -158,8 +169,9 @@ def microphones(graph):
         _id, device, device_params = graph.device(props.get("device.id"))
         volume, muted = _level(params, props, device_params, "Input")
         name = props.get("node.name", str(node))
-        found.append(Item(name, device.get("device.description") or props.get("node.description") or name,
-                          _kind(props, device), node, volume, muted, name == default))
+        label = device.get("device.description") or props.get("node.description") or name
+        found.append(Item(name, str(label), _kind(props, device), node, volume, muted, name == default,
+                          serial=props.get("object.serial"), card=device.get("object.serial")))
     # With no microphone PipeWire names an output here. A single microphone is always the one used.
     if len(found) == 1 and not found[0].active:
         found = [Item(**{**found[0].__dict__, "active": True})]
@@ -178,14 +190,22 @@ def apps(graph):
         if props.get("node.link-group") or props.get("node.name") == OURS:
             continue                                     # PipeWire's own plumbing, our test sound
         volume, muted = _level(params)
-        found.append(Item(f"app-{node}", _app_name(props), "app", node, volume, muted))
+        found.append(Item(f"app-{node}", _app_name(props), "app", node, volume, muted,
+                          serial=props.get("object.serial")))
     return found
 
 
-def recording(graph):
+def recording(graph, source=None):
     """The names of the apps that are recording (not counting our own level bars and test)."""
-    names = [_app_name(props) for _node, props, _params in graph.nodes("Stream/Input/Audio")
-             if not props.get("node.link-group") and props.get("node.name") != OURS]
+    if source is not None:
+        # An input may be idle, monitoring output, or recording from a different microphone.
+        linked = {info.get("input-node-id") for obj in graph.objects.values()
+                  if obj.get("type") == "PipeWire:Interface:Link" and (info := obj.get("info"))
+                  and info.get("output-node-id") == source and info.get("state") == "active"}
+    names = [_app_name(props) for node, props, _params in graph.nodes("Stream/Input/Audio")
+             if not props.get("node.link-group") and props.get("node.name") != OURS
+             and props.get("stream.monitor") not in (True, "true")
+             and (source is None or (node in linked and graph.objects[node]["info"].get("state") == "running"))]
     return list(dict.fromkeys(names))
 
 
@@ -194,6 +214,16 @@ def using_microphone(names):
     the browser, not the website."""
     who = (" and ".join(names) if len(names) < 3 else f"{len(names)} apps") if names else "An app"
     return f"{who} {'is' if len(names) < 2 else 'are'} using your headset's microphone."
+
+
+def has_headset(graph):
+    # WirePlumber may only add the source on the next connection after enabling autoswitch.
+    for _, props, params in graph._infos("Device"):
+        if props.get("device.api") == "bluez5":
+            profiles = [str(p.get("name", "")) for p in params.get("EnumProfile") or []]
+            if any("a2dp" in p and "sink" in p for p in profiles) and any("headset" in p for p in profiles):
+                return True
+    return False
 
 
 def autoswitch(graph):

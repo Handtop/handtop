@@ -6,7 +6,10 @@ Handtop needs it: [docs/kernel.md](../../../docs/kernel.md).
 | File | What |
 |---|---|
 | `2411-sound-soc-add-sunxi_v2-for-h616-ahub.patch` | The driver, unchanged |
-| `0001-rates-and-playback-only.patch` | Handtop's changes, applied after it |
+| `0001-rates-and-playback-only.patch` | Use ROCKNIX clock rates and expose only playback |
+| `0002-ahub-provider-lifetime.patch` | Link AHUB to the bound DAM driver and release clocks on probe failure |
+| `0003-ahub-pcm-order.patch` | Register DMA before the CPU interface and remove them in reverse order |
+| `0004-ahub-sleep.patch` | Gate clocks during sleep and keep the playback format on wake |
 
 **Origin of 2411:** MiniMyth2 (<https://github.com/warpme/minimyth2>),
 `script/kernel/linux-7.3/files/`, master at `e2af88f4becaaf4152c9416b8b0febaf9a034d11`

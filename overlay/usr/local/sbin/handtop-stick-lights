@@ -17,6 +17,7 @@ import fcntl
 import glob
 import os
 import re
+import signal
 import sys
 import termios
 import time
@@ -37,8 +38,9 @@ OFF = {"on": False, "effect": "steady", "speed": 5, "percent": 60, "left": "ffff
 
 
 def led():
-    found = glob.glob(f"{SYS}/class/leds/*:kbd_backlight/brightness")
-    return found[0] if found else None
+    # A USB keyboard may have its own kbd_backlight.
+    path = f"{SYS}/class/leds/rgb:kbd_backlight/brightness"
+    return path if os.path.exists(path) else None
 
 
 def port():
@@ -66,22 +68,20 @@ def saved():
         return OFF
 
 
-def save(words):
+def stage(words):
     os.makedirs(os.path.dirname(SAVED), exist_ok=True)
     with open(SAVED + ".new", "w", encoding="ascii") as f:
         f.write(" ".join(words) + "\n")
         f.flush()
         os.fsync(f.fileno())
     os.chmod(SAVED + ".new", 0o644)
-    os.replace(SAVED + ".new", SAVED)
 
 
-def wanted():
+def wanted(choice, low):
     """The message to show, or None: dark. Screen off darkens the lights too."""
-    choice = saved()
     if not choice["on"] or os.path.exists(f"{RUN}/rg35xxh-lowpower"):
         return None
-    if choice["red"] and os.path.exists(f"{RUN}/handtop-stick-lights-low"):
+    if choice["red"] and low:
         choice = {**choice, "effect": "breathe-slow", "left": RED, "right": RED}
     return message(choice)
 
@@ -98,10 +98,7 @@ def message(choice):
     return body + bytes([sum(body) & 0xFF])
 
 
-def send(data):
-    path = port()
-    if path is None:
-        raise OSError(f"no serial port {UART}")
+def send(path, data):
     fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         if os.isatty(fd):
@@ -112,8 +109,10 @@ def send(data):
             termios.tcsetattr(fd, termios.TCSANOW, attr)
         if os.write(fd, data) != len(data):                          # the port's buffer is far larger
             raise OSError("the serial port took only a part")
-        time.sleep(0.01)                                             # 51 bytes take 4.5 ms; not tcdrain():
-    finally:                                                         # that could wait without an end
+        time.sleep(0.01)     # 51 bytes take 4.5 ms. tcdrain() could wait without an end.
+    except termios.error as error:
+        raise OSError(*error.args) from error
+    finally:
         os.close(fd)
 
 
@@ -122,23 +121,75 @@ def power(path, on):
         f.write("1" if on else "0")
 
 
-def apply(path, fresh):
-    """Show what is wanted. fresh: the controller may just have got its power, so don't trust the LED."""
-    while True:
-        data = wanted()
+def apply(path, fresh, choice, low):
+    """Settings and low are locked. Screen off can still change under us."""
+    for _ in range(3):
+        data = wanted(choice, low)
         if data is None:
             power(path, False)
         else:
+            serial = port()
+            if serial is None:
+                raise OSError(f"no serial port {UART}")
             with open(path, encoding="ascii") as f:
                 fresh = fresh or f.read().strip() == "0"
             power(path, True)
             if fresh:
                 time.sleep(START_S)
-                send(data)
+                send(serial, data)
                 time.sleep(SETTLE_S)
-            send(data)
-        if wanted() == data:                                         # Screen off ended meanwhile, say
+            send(serial, data)
+        if wanted(choice, low) == data:
             return
+    raise OSError("Screen off kept changing")
+
+
+def update(path, command, rest):
+    # A stalled owner must not hold up the next caller indefinitely.
+    fd = os.open(f"{RUN}/handtop-stick-lights.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        os.fchmod(fd, 0o600)    # also protect an existing lock
+        for _ in range(60):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.05)
+        else:
+            raise OSError("lights busy")
+
+        flag = f"{RUN}/handtop-stick-lights-low"
+        low = os.path.exists(flag)
+        choice = parse(rest) if command == "set" else saved()
+        if command in ("low", "normal"):
+            if (command == "low") == low:
+                with open(path, encoding="ascii") as f:
+                    if (f.read().strip() != "0") == (wanted(choice, low) is not None):
+                        return
+            low = command == "low"
+
+        # Only acknowledge a choice or battery change after delivery. A failed
+        # setup must leave the next attempt starting from a known power state.
+        if command == "set":
+            stage(rest)
+        try:
+            apply(path, command == "apply", choice, low)
+            if command == "set":
+                os.replace(SAVED + ".new", SAVED)
+                directory = os.open(os.path.dirname(SAVED), os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            elif command == "low":
+                open(flag, "w", encoding="ascii").close()
+            elif command == "normal" and os.path.exists(flag):
+                os.unlink(flag)
+        except OSError:
+            power(path, False)
+            if command == "set" and os.path.exists(SAVED + ".new"):
+                os.unlink(SAVED + ".new")
+            raise
 
 
 def main(argv):
@@ -152,25 +203,21 @@ def main(argv):
     path = led()
     if path is None:
         return 0                                                     # this model has none
-    with open(f"{RUN}/handtop-stick-lights.lock", "w", encoding="ascii") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if command == "set":
-            save(rest)
-        elif command != "apply":
-            flag, low = f"{RUN}/handtop-stick-lights-low", command == "low"
-            if os.path.exists(flag) == low:
-                return 0
-            if low:
-                open(flag, "w", encoding="ascii").close()
-            else:
-                os.unlink(flag)
-        try:
-            apply(path, command == "apply")
-        except OSError as e:
-            print(f"handtop-stick-lights: {e.strerror or e}", file=sys.stderr)
-            return 1
+    try:
+        update(path, command, rest)
+    except OSError as e:
+        if command == "apply" and isinstance(e, InterruptedError):
+            return 0         # a restart stopped this run to send a fresh frame
+        print(f"handtop-stick-lights: {e.strerror or e}", file=sys.stderr)
+        return 1
     return 0
 
 
+def interrupted(signum, frame):
+    raise InterruptedError("lighting interrupted")
+
+
 if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, interrupted)
     sys.exit(main(sys.argv[1:]))

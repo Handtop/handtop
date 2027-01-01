@@ -53,7 +53,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath
                                 "lib", "handtop-bluetooth"))
 import handtop_bluetooth  # noqa: E402
 
-HCI = None                    # our adapter, "hci0" (choose_adapter)
+HCI = LOCAL = INSTANCE = None  # our adapter, "hci0" (choose_adapter)
 BLUEZ = "org.bluez"
 ADAPTER_IFACE = "org.bluez.Adapter1"
 GATT_MGR = "org.bluez.GattManager1"
@@ -140,7 +140,7 @@ def strangers(devices, paired_before):
     """Devices to unpair when the mode ends: paired during it (not before), never trusted, i.e.
     never used the handheld as a controller (codebase audit 2026-10-30, H02)."""
     return sorted(path for path, d in devices.items()
-                  if d.get("Paired") and not d.get("Trusted") and path not in paired_before)
+                  if d.get("Paired") and not d.get("Trusted", True) and path not in paired_before)
 
 
 class Rejected(dbus.exceptions.DBusException):
@@ -348,10 +348,14 @@ class Agent(dbus.service.Object):
 
     @dbus.service.method(AGENT_IFACE, in_signature="o")
     def RequestAuthorization(self, device):
+        if not self.accepts(device):
+            raise Rejected("Not the controller adapter")
         log("pairing accepted:", device)
 
     @dbus.service.method(AGENT_IFACE, in_signature="ou")
     def RequestConfirmation(self, device, passkey):
+        if not self.accepts(device):
+            raise Rejected("Not the controller adapter")
         log("pairing confirmed:", device, passkey)
 
     @dbus.service.method(AGENT_IFACE)
@@ -683,15 +687,17 @@ def battery():
 
 def btmgmt(*args):
     # btmgmt waits for shell input when started by systemd; "quit" on stdin makes it exit.
-    index = ("--index", HCI[3:]) if HCI else ()       # without it, btmgmt changes hci0, whichever that is
+    if not HCI or handtop_bluetooth.instance(HCI) != INSTANCE:
+        return ""
+    index = ("--index", HCI[3:])       # without it, btmgmt changes hci0, whichever that is
     return subprocess.run(["btmgmt", *index, *args], input="quit\n", capture_output=True, text=True,
                           timeout=10).stdout
 
 
 def choose_adapter():
     """The adapter chosen in External Controller, or the one there is. Sets HCI for this run."""
-    global HCI
-    kind, HCI = handtop_bluetooth.pick(handtop_bluetooth.saved_choice())
+    global HCI, LOCAL, INSTANCE
+    kind, HCI, LOCAL, INSTANCE = handtop_bluetooth.controller_adapter()
     log("Bluetooth adapter:", f"{HCI} ({kind})" if HCI else "none")
 
 
@@ -712,7 +718,9 @@ def unblock_bt():
     """Clear a soft rfkill block on Bluetooth. Switching the adapter off and on (BR/EDR off, the
     Xbox identity restart) can make the Bluetooth tray applet (blueman) block the radio, after
     which powering on fails ("Failed to set mode") and advertising is rejected."""
-    for d in glob.glob("/sys/class/rfkill/rfkill*"):
+    if not HCI or handtop_bluetooth.instance(HCI) != INSTANCE:
+        return
+    for d in glob.glob(f"{handtop_bluetooth.SYSFS}/{HCI}/rfkill*"):
         try:
             with open(f"{d}/type") as f:
                 if f.read().strip() != "bluetooth":
@@ -779,16 +787,16 @@ def xbox_identity(on):
             except FileNotFoundError:
                 pass
         log("bluetoothd: original identity")
-    subprocess.run(["systemctl", "daemon-reload"])
+    subprocess.run(["systemctl", "daemon-reload"], timeout=10)
     if on:
-        subprocess.run(["systemctl", "restart", "bluetooth.service"])
+        subprocess.run(["systemctl", "restart", "bluetooth.service"], timeout=15, check=True)
     else:
         # Queued, not waited for: when this runs during our own unit's stop (systemctl stop, a
         # switch to Wired mode, shutdown, ExecStopPost), systemd holds the bluetooth restart
         # until our stop has finished, and waiting for it deadlocked until the 90 s stop timeout
         # killed us (SIGKILL). Found by the BT stress test, 2026-10-26.
-        subprocess.run(["systemctl", "--no-block", "restart", "bluetooth.service"])
-    unblock_bt()
+        subprocess.run(["systemctl", "--no-block", "restart", "bluetooth.service"], timeout=5)
+    unblock_bt()                 # the applet can have blocked it meanwhile
     if on:                       # let bluetoothd bring the adapter up before we change its settings
         for _ in range(50):
             if powered():
@@ -800,6 +808,8 @@ def xbox_identity(on):
 
 def main():
     choose_adapter()
+    if not HCI:
+        return
     unblock_bt()
     xbox = PROFILE == "xbox"
     if xbox:
@@ -825,25 +835,15 @@ def bredr_main():
 def run():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
-    adapter_path = None
-    for _ in range(100):                 # bluetoothd may just have been restarted (Xbox identity)
-        try:
-            om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-            adapter_path = next((p for p, ifs in om.GetManagedObjects().items()
-                                 if GATT_MGR in ifs and str(p) == f"/org/bluez/{HCI}"), None)
-        except dbus.exceptions.DBusException:
-            adapter_path = None
-        if adapter_path:
-            break
-        time.sleep(0.1)
-    if not adapter_path:
+    radio = handtop_bluetooth.Controller(dbus, bus, HCI, LOCAL, GATT_MGR, INSTANCE)
+    if radio.adapter is None:
         log("no Bluetooth adapter: stopping")
         return
-    adapter = bus.get_object(BLUEZ, adapter_path)
-    props = dbus.Interface(adapter, PROP_IFACE)
-    old_alias = props.Get(ADAPTER_IFACE, "Alias")
+    adapter_path, adapter, props = radio.path, radio.adapter, radio.props
     for attempt in range(3):
         unblock_bt()
+        if not radio.current():
+            return
         try:
             props.Set(ADAPTER_IFACE, "Powered", True)
             break
@@ -852,8 +852,12 @@ def run():
                 raise
             log(f"power on failed ({e.get_dbus_message()}), retrying")
             time.sleep(1)
+    if not radio.current():
+        return
+    old_alias = radio.rename(NAME)
+    if not radio.current():
+        return
     props.Set(ADAPTER_IFACE, "Pairable", True)
-    props.Set(ADAPTER_IFACE, "Alias", NAME)
 
     app = Application(bus)
     hid = Service(bus, app, 0, "1812")
@@ -874,7 +878,8 @@ def run():
     level = Characteristic(bat, 0, "2a19", ["read", "notify"], bytes([battery()]))
 
     agent = Agent(bus, Agent.path)
-    agents = dbus.Interface(bus.get_object(BLUEZ, "/org/bluez"), AGENT_MGR)
+    agent.accepts = radio.accepts
+    agents = dbus.Interface(bus.get_object(radio.owner, "/org/bluez"), AGENT_MGR)
     agents.RegisterAgent(Agent.path, "NoInputNoOutput")
     agents.RequestDefaultAgent(Agent.path)
 
@@ -890,6 +895,9 @@ def run():
     tries = [0]
 
     def advertise():
+        if not radio.current():
+            loop.quit()
+            return False
         advm.RegisterAdvertisement(adv.path, {}, reply_handler=lambda: log(f"advertising as '{NAME}'"),
                                    error_handler=adv_failed)
         return False
@@ -908,33 +916,28 @@ def run():
     # subscribes to its input reports, is trusted. Before, every device that paired was trusted
     # for good, a stranger's "keyboard" included. Devices that paired during the mode and never
     # became a host are unpaired when it ends.
-    om = dbus.Interface(bus.get_object(BLUEZ, "/"), OM_IFACE)
-
-    def devices():
-        try:
-            objs = om.GetManagedObjects()
-        except dbus.exceptions.DBusException:
-            return {}
-        return {str(p): ifs["org.bluez.Device1"] for p, ifs in objs.items()
-                if "org.bluez.Device1" in ifs and str(p).startswith(adapter_path + "/")}
-
-    paired_before = {p for p, d in devices().items() if d.get("Paired")}
-
     def trust_host(device):
         targets = [str(device)] if device else \
-            [p for p, d in devices().items() if d.get("Paired") and d.get("Connected")]
-        for path in targets:
-            try:
-                dp = dbus.Interface(bus.get_object(BLUEZ, path), PROP_IFACE)
-                if dp.Get("org.bluez.Device1", "Paired") and not dp.Get("org.bluez.Device1", "Trusted"):
-                    dp.Set("org.bluez.Device1", "Trusted", True)
-                    log("host trusted (subscribed to the gamepad):", path)
-            except dbus.exceptions.DBusException as e:
-                log("could not trust", path, e)
+            [p for p, d in radio.devices().items() if d.get("Paired") and d.get("Connected") and Hosts.is_host(d)]
+        if len(targets) != 1 or not radio.accepts(targets[0]):
+            return
+        path = targets[0]
+        try:
+            dp = dbus.Interface(bus.get_object(radio.owner, path), PROP_IFACE)
+            if (dp.Get("org.bluez.Device1", "Paired") and not dp.Get("org.bluez.Device1", "Trusted")
+                    and radio.current()):
+                dp.Set("org.bluez.Device1", "Trusted", True)
+                log("host trusted (subscribed to the gamepad):", path)
+        except dbus.exceptions.DBusException as e:
+            log("could not trust", path, e)
     report.on_subscribe = trust_host
 
     def forget_strangers():
-        for path in strangers(devices(), paired_before):
+        if radio.before is None or not radio.current():
+            return
+        for path in strangers(radio.devices(), radio.before):
+            if not radio.accepts(path):
+                return
             try:
                 dbus.Interface(adapter, ADAPTER_IFACE).RemoveDevice(path)
                 log("unpaired (paired during the mode, never used it):", path)
@@ -954,7 +957,7 @@ def run():
     GLib.timeout_add_seconds(60, no_pad)
 
     def adapter_there():         # a USB adapter can be pulled out
-        if os.path.exists(f"{handtop_bluetooth.SYSFS}/{HCI}"):
+        if radio.current():
             return True
         log("the Bluetooth adapter is gone: stopping")
         loop.quit()
@@ -972,7 +975,7 @@ def run():
     forget_strangers()
 
     for call in (lambda: advm.UnregisterAdvertisement(adv.path), lambda: gatt.UnregisterApplication(app.path),
-                 lambda: agents.UnregisterAgent(Agent.path), lambda: props.Set(ADAPTER_IFACE, "Alias", old_alias)):
+                 lambda: agents.UnregisterAgent(Agent.path), lambda: radio.restore(NAME, old_alias)):
         try:
             call()
         except dbus.exceptions.DBusException:
@@ -984,6 +987,10 @@ if __name__ == "__main__":
     if os.geteuid() != 0:
         sys.exit("rg35xxh-btpad: must run as root")
     if sys.argv[1:] == ["--restore"]:      # ExecStopPost: undo the Xbox identity after a crash
-        xbox_identity(False)
+        try:
+            xbox_identity(False)
+        finally:
+            handtop_bluetooth.controller_stopped(SOCKET, STATUS_SOCKET)
         sys.exit(0)
-    main()
+    with handtop_bluetooth.controller_started():
+        main()

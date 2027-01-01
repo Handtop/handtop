@@ -50,7 +50,7 @@ def w(tmp_path, monkeypatch):
     loader.exec_module(worker)
     for key in ("MAIN_SOURCES", "CHANNEL_SOURCES", "BRIDGE_SOURCES", "CHECKED", "RESULT", "PLAN", "SCHEDULE",
                 "CHANGED", "INPROGRESS", "CLEANUP", "PREVIOUS", "BOOT_PENDING", "CACHE", "LISTS", "PREFS", "NEXT",
-                "BRIDGE_DROP", "MIGRATE_HOLDS"):
+                "BRIDGE_DROP", "MIGRATE_HOLDS", "FROZEN_CACHE"):
         setattr(worker, key, str(tmp_path / Path(getattr(worker, key)).name))
     if sys.platform == "win32":
         worker.fsync_dir = Mock()

@@ -20,14 +20,62 @@ refresh() {
   return 0
 }
 
+wp_pid() {
+  pidof -s wireplumber || echo 0
+}
+
+# A WP-only restart leaves pw-metadata bound to the old object. Check the exact
+# command too, since its PID file can survive a process exit.
+live_follower() {
+  [ -r "$FOLLOW" ] && read -r wp follower < "$FOLLOW" || return 1
+  if [ -z "$follower" ]; then follower=$wp; wp=0; fi   # older file with a missing first PID
+  case "$follower" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$follower/cmdline" ] || return 1
+  case "$(tr '\000' ' ' < "/proc/$follower/cmdline" 2>/dev/null)" in
+    'pw-metadata -n handtop-sound -m '|'/usr/bin/pw-metadata -n handtop-sound -m ')
+      return 0 ;;
+  esac
+  return 1
+}
+
+rebind() {
+  live_follower || return 1
+  if [ "$wp" != "$(wp_pid)" ]; then kill "$follower" 2>/dev/null || :; fi
+  return 0
+}
+
+one_speaker() (
+  exec 8>"$R/handtop-speaker-init.lock"
+  flock -n 8 || exit 0
+  case "$(timeout -k 1 3 handtop-profile get outputs.speakers 2>/dev/null)" in
+    1) : > "$R/handtop-one-speaker" ;;
+    2) rm -f "$R/handtop-one-speaker"; exit 0 ;;
+    *) exit 0 ;;
+  esac
+  for attempt in 1 2 3 4 5; do
+    result=$(timeout -k 1 2 wpctl settings handtop.one-speaker true 2>/dev/null)
+    case "$result" in
+      "Updated setting 'handtop.one-speaker' to: true")
+        value=$(timeout -k 1 2 wpctl settings handtop.one-speaker 2>/dev/null)
+        case "$value" in 'Value: true'|'Value: true (Saved:'*) exit 0 ;; esac ;;
+    esac
+    [ "$attempt" = 5 ] || sleep 1
+  done
+)
+
+if [ "${1:-}" = --wireplumber-started ]; then
+  rebind
+  one_speaker
+  exit 0
+fi
+
 if [ "${1:-}" != --watch ]; then
-  # A follower doesn't notice that WirePlumber was restarted: end it, --watch starts a new one.
-  if read -r wp follower 2>/dev/null < "$FOLLOW" && [ -n "$follower" ] \
-     && [ "$wp" != "$(pidof -s wireplumber)" ] && [ "$(cat "/proc/$follower/comm" 2>/dev/null)" = pw-metadata ]; then
-    kill "$follower" 2>/dev/null
+  # The previous release's personal autostart starts Waybar but lacks --watch.
+  if ! rebind && [ -n "${WAYLAND_DISPLAY:-}" ] && flock -n "$R/handtop-sound-watch.lock" true; then
+    "$0" --watch </dev/null >/dev/null 2>&1 &
   fi
   kind=speaker muted=0 level=3
-  read -r kind muted level 2>/dev/null < "$NOW"
+  if [ -r "$NOW" ]; then read -r kind muted level < "$NOW"; fi
   case "$kind" in headphones|display|bluetooth) ;; usb) kind=headphones ;; *) kind=speaker ;; esac
   # Only the speaker shows the volume: no wave up to 30 %, one up to 70 %, two above.
   [ "$kind" = speaker ] && case "$level" in 1) kind=speaker-low ;; 2) kind=speaker-medium ;; esac
@@ -36,40 +84,48 @@ if [ "${1:-}" != --watch ]; then
   exit 0
 fi
 
-# A handheld with one speaker plays left and right mixed on it (handtop-mono.lua). Told again when
-# WirePlumber was restarted, and until it answers.
-speakers=$(handtop-profile get outputs.speakers 2>/dev/null)
-one_speaker() {
-  [ "$speakers" = 1 ] || return 0
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    wpctl settings handtop.one-speaker true >/dev/null 2>&1 && return 0
-    sleep 2
-  done
+exec 9>"$R/handtop-sound-watch.lock"
+flock -n 9 || exit 0
+live_follower && exit 0  # the previous release owns its FIFO until it exits
+fifo=$R/handtop-sound.fifo
+follower=
+stop_following() {
+  if [ -n "$follower" ]; then kill "$follower" 2>/dev/null || :; fi
+  rm -f "$fifo" "$FOLLOW"
 }
+trap stop_following EXIT
+trap 'exit 0' HUP INT TERM
+HANDTOP_SOUND_QUIET_UNTIL=$(( $(date +%s) + 8 ))
+export HANDTOP_SOUND_QUIET_UNTIL
 
 quiet=--quiet                          # what is there at login is no news
-( sleep 8; : > "$R/handtop-sound-ready" ) &
 rm -f "$R/handtop-sound-ready" "$R/handtop-sound-last.json"
+( sleep 8; : > "$R/handtop-sound-ready" ) 9>&- &
 kind=speaker muted=0 level=3
 while :; do
-  fifo=$R/handtop-sound.fifo
   rm -f "$fifo"; mkfifo -m 600 "$fifo" || exit 1
-  pw-metadata -n handtop-sound -m > "$fifo" 2>/dev/null &
-  echo "$(pidof -s wireplumber) $!" > "$FOLLOW"
-  one_speaker &
+  wp=$(wp_pid)
+  pw-metadata -n handtop-sound -m > "$fifo" 9>&- 2>/dev/null &
+  follower=$!
+  printf '%s %s\n' "$wp" "$follower" > "$FOLLOW.tmp" && mv -f "$FOLLOW.tmp" "$FOLLOW"
+  one_speaker 9>&- &
   while read -r line; do
     [ -e "$R/handtop-sound-ready" ] && quiet=
     value=${line#*value:\'}; value=${value%\' type:*}
+    event=
     case "$line" in
-      *"key:'output'"*) kind=${value%% *} ;;
-      *"key:'muted'"*) muted=$value ;;
-      *"key:'level'"*) level=$value ;;
-      *"key:'recording'"*) ;;
+      "update: id:0 key:'output' "*) kind=${value%% *}; event=${value#* } ;;
+      "update: id:0 key:'muted' "*) muted=$value ;;
+      "update: id:0 key:'level' "*) level=$value ;;
+      "update: id:0 key:'recording' "*) event=$value ;;
+      "remove: id:0 key:'recording'") event=legacy ;;
       *) continue ;;
     esac
     echo "$kind $muted $level" > "$NOW"
     refresh
-    case "$line" in *"key:'muted'"*|*"key:'level'"*) ;; *) handtop-sound changed $quiet ;; esac
+    if [ -n "$event" ]; then HANDTOP_SOUND_EVENT="$event" handtop-sound changed $quiet; fi
   done < "$fifo"
+  wait "$follower" 2>/dev/null || :
+  follower=
   sleep 2                              # PipeWire or WirePlumber was restarted
 done

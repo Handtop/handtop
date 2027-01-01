@@ -1,0 +1,99 @@
+ASoC: sunxi: register AHUB DMA before publishing the CPU DAI
+
+Keep probe deferral and let devres remove the DAI before the PCM.
+Unregistering all components first hides the PCM from the DMA cleanup
+and leaks its channels. Release the optional supply after both.
+
+--- a/snd_sunxi_ahub.c
++++ b/snd_sunxi_ahub.c
+@@ -1248,4 +1248,10 @@
+ };
+ 
++static void sunxi_ahub_regulator_exit(void *data)
++{
++	regulator_disable(data);
++	regulator_put(data);
++}
++
+ static int snd_soc_sunxi_ahub_regulator_init(struct platform_device *pdev,
+ 					     struct device_node *np,
+@@ -1282,5 +1288,6 @@
+ 	}
+ 
+-	return 0;
++	return devm_add_action_or_reset(&pdev->dev, sunxi_ahub_regulator_exit,
++					regulator_info->regulator);
+ 
+ err_regulator_enable:
+@@ -1366,27 +1373,12 @@
+ 	snd_soc_sunxi_dma_params_init(ahub_info);
+ 
+-	ret = snd_soc_register_component(&pdev->dev,
+-					 &sunxi_ahub_component,
+-					 &sunxi_ahub_dai, 1);
+-	if (ret) {
+-		SND_LOG_ERR(HLOG, "component register failed\n");
+-		ret = -ENOMEM;
+-		goto err_snd_soc_register_component;
+-	}
+-
+-        ret = devm_snd_dmaengine_pcm_register(&pdev->dev, NULL, 0);
+-        if (ret) {
+-		SND_LOG_ERR(HLOG, "register ASoC platform failed\n");
+-		ret = -ENOMEM;
+-		goto err_snd_soc_sunxi_dma_platform_register;
+-        }
+-
+-	SND_LOG_DEBUG(HLOG, "register ahub platform success\n");
+-
+-	return 0;
+-
+-err_snd_soc_sunxi_dma_platform_register:
+-	snd_soc_unregister_component(&pdev->dev);
+-err_snd_soc_register_component:
++	/* The CPU DAI can bind the card as soon as it is visible. */
++	ret = devm_snd_dmaengine_pcm_register(&pdev->dev, NULL, 0);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret, "PCM registration failed\n");
++
++	return devm_snd_soc_register_component(&pdev->dev, &sunxi_ahub_component,
++					       &sunxi_ahub_dai, 1);
++
+ err_snd_soc_sunxi_ahub_regulator_init:
+ err_snd_soc_sunxi_ahub_dts_params_init:
+@@ -1395,29 +1387,4 @@
+ err_devm_malloc_sunxi_daudio:
+ 	return ret;
+-}
+-
+-static void sunxi_ahub_dev_remove(struct platform_device *pdev)
+-{
+-	struct sunxi_ahub_info *ahub_info = dev_get_drvdata(&pdev->dev);
+-	struct sunxi_ahub_pinctl_info *pin_info = &ahub_info->pin_info;
+-	struct sunxi_ahub_regulator_info *regulator_info = &ahub_info->regulator_info;
+-
+-	SND_LOG_DEBUG(HLOG, "\n");
+-
+-	snd_soc_unregister_component(&pdev->dev);
+-
+-	if (regulator_info->regulator) {
+-		if (!IS_ERR_OR_NULL(regulator_info->regulator)) {
+-			regulator_disable(regulator_info->regulator);
+-			regulator_put(regulator_info->regulator);
+-		}
+-	}
+-	if (pin_info->pinctrl_used) {
+-		devm_pinctrl_put(pin_info->pinctrl);
+-	}
+-
+-	devm_kfree(&pdev->dev, ahub_info);
+-
+-	SND_LOG_DEBUG(HLOG, "unregister ahub platform success\n");
+ }
+ 
+@@ -1435,5 +1402,4 @@
+ 	},
+ 	.probe	= sunxi_ahub_dev_probe,
+-	.remove	= sunxi_ahub_dev_remove,
+ };
+ 

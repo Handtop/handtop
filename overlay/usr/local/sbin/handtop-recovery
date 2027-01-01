@@ -343,6 +343,17 @@ def _is_handtop(n):
     return n == "handtop" or n.startswith("handtop-")
 
 
+def payload_ok(path):
+    """Old workers computed their own hash, even for a short archive with readable control data.
+    Read the entire data member without unpacking it onto the card or buffering it in memory."""
+    try:
+        p = subprocess.run(["timeout", "-k", "5", "30", "dpkg-deb", "--fsys-tarfile", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40, env=ENV)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def handtop_previous(log):
     repair_previous()
     m = read_json(PREVIOUS + "/manifest.json")
@@ -358,13 +369,17 @@ def handtop_previous(log):
                 _is_handtop(n) and n not in names_m and n not in NEVER_ROLLED_BACK for n in have):
             m, use_old = mo, True
     base = OLD if use_old else PREVIOUS
-    if not m or not m.get("complete"):
+    if not m or not m.get("complete") or not m.get("packages"):
         log("handtop=previous: no complete earlier release is kept on this card (it is kept when an "
             "update that changes Handtop is installed)")
         return False
     for p in m["packages"]:
         f = os.path.join(base, p["file"])
-        if not os.path.isfile(f) or sha256(f) != p["hash"]:
+        try:
+            intact = os.path.isfile(f) and not os.path.islink(f) and sha256(f) == p["hash"]
+        except OSError:
+            intact = False
+        if not intact or (not m.get("payloads_checked") and not payload_ok(f)):
             log("handtop=previous: %s is missing or damaged; can't go back" % p["file"])
             return False
     names = {p["name"] for p in m["packages"]}
@@ -409,7 +424,7 @@ def handtop_previous(log):
         pid = old["id"]
     else:
         # A downloaded update is dropped (its files and plan), the kept release isn't.
-        for d in (STATE + "/cache", STATE + "/lists", STATE + "/prefs.d", PREVIOUS + ".next"):
+        for d in (STATE + "/cache", STATE + "/lists", STATE + "/lists-cache", STATE + "/prefs.d", NEXT, NEXT + ".tmp"):
             if os.path.isdir(d):
                 shutil.rmtree(d)
         pid = uuid.uuid4().hex[:12]

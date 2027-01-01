@@ -38,12 +38,14 @@ All print JSON (errors too). Every command that changes state takes a lock (`/ru
   are held back (`prefs.d/`) and only Debian's updates are planned (checked: the plan may then contain none of
   them): `new_image_needed` lists why. Holds are never changed by a check or download; held FFmpeg packages
   are reported as held. (Only `migrate` releases v0.4.x's FFmpeg holds, see docs/migrate.md.)
-- `download`: needs a successful check from the last 24 h, and no scheduled update. Freezes the package
-  lists, plans with them, refuses any removal, records every archive's size and hash from the signed
-  indexes, checks free space (3 x the archives + 300 MB, and inodes), deletes damaged cached files (apt would
-  reuse them by size), downloads, verifies every hash. If the plan changes Handtop's packages or FFmpeg
-  build, it downloads the installed ones (but the keyring) into `previous.next/` and checks, without
-  changing anything, that going back to them would satisfy every dependency after the update (`rollback`).
+- `download`: needs a successful check from the last 24 h. Cancel an existing update before replacing it.
+  It clears abandoned staging, freezes the package lists, plans with them, refuses any removal,
+  records every archive's size and hash from the signed indexes and checks free space (three times the
+  archive size plus 300 MB, and inodes). It deletes damaged cached files (apt would reuse them by size),
+  downloads and verifies every hash. If the plan changes Handtop's packages or FFmpeg build, it downloads
+  the installed ones (except the keyring) and checks them against the same frozen indexes. Only a
+  successful, verified transfer becomes `previous.next/`. A trial checks that going back would satisfy
+  every dependency after the update (`rollback`).
 - `schedule [restart|poweroff]`: same plan again: only the choice changes. Refused when going back would not
   be possible, the release kept for going back is missing, incomplete or damaged (checked file by file, again
   right before the install starts), a file is damaged, space is short, the battery is under 40 % without the
@@ -72,7 +74,9 @@ the maintenance boot keeps its own checks and retry rules.
 While `check` and `download` run, `/run/handtop-update/download.json` says what they are doing: `{"step", "time"}`,
 and `"percent"` once files are being fetched (apt's `dlstatus` records). It is written by root, replaced
 atomically and gone when the command ends. It never decides an outcome: when it can't be written, the
-app shows a general line.
+app shows a general line. Each transfer starts with a fresh bar, even when the app misses the step
+between transfers. Only during `fetch`, if apt's percentage is missing or over three seconds old,
+the app counts the bytes in the download cache.
 
 | Step | Command | What happens |
 |---|---|---|
@@ -222,6 +226,10 @@ userspace: reflash.
 Reports an interrupted maintenance boot (above), finishes a cut promotion of the kept release, removes a
 stale `policy-rc.d` of ours, and keeps copies of `handtop-update` and `handtop-recovery` that pass their
 self-test in `lkg/`, so a release that breaks either can still be undone.
+
+On the first normal boot with a backup from an older worker, it checks the saved hashes and reads each
+package's entire data member offline. The Update app only offers a checked release. Recovery checks
+the hashes again before scheduling and the worker verifies the planned files before installation.
 
 ## Tests
 

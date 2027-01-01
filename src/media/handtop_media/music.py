@@ -230,11 +230,11 @@ class Music:
         return page
 
     def screen_off(self):
-        """The screen off with the music playing (rg35xxh-screen-off --music); docs/apps/music.md."""
+        """Start the same stop timer as idle Screen off, without waiting for idle."""
         if not self.player.playing:
             return
         try:
-            subprocess.Popen(["rg35xxh-screen-off", "--music"], stdin=subprocess.DEVNULL,
+            subprocess.Popen(["rg35xxh-music-idle", "--now"], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
         except OSError:

@@ -1,7 +1,6 @@
 #!/bin/sh
-# Music playing and no input for MUSIC_SCREEN_OFF_MINUTES (swayidle, labwc autostart): turn the
-# screen off and keep the music going (rg35xxh-screen-off --music), instead of the auto-sleep that
-# would stop it (rg35xxh-autosleep skips while the Music app plays). docs/apps/music.md.
+# Screen off from Music's button (--now) or after MUSIC_SCREEN_OFF_MINUTES without input
+# (swayidle, labwc autostart). Keep playing, then watch for playback to stop. docs/apps/music.md.
 #
 # Then it stays in the background until one of these:
 #   - a button turns the screen back on (the input daemon removes the flag): nothing more to do;
@@ -11,7 +10,7 @@
 #     docs/hardware-safety.md rule 6), then rg35xxh-autosleep sleeps, unless it skips for its usual
 #     reasons (charging, HDMI, a controller mode). Without this the screen would stay off with
 #     nothing playing until the battery warning, because swayidle does not fire again without input.
-# One at a time (flock); the low-battery watcher handles Screen off as before (screen back on at
+# One entry at a time (flock). The low-battery watcher handles Screen off as before (screen back on at
 # SCREEN_OFF_WARN_PCT, shutdown at SCREEN_OFF_SHUTDOWN_PCT).
 [ -r /etc/rg35xxh/power.conf ] && . /etc/rg35xxh/power.conf
 R="${XDG_RUNTIME_DIR:-/tmp}"
@@ -21,24 +20,33 @@ case "$STOPPED" in ''|*[!0-9]*) STOPPED=60 ;; esac
 log() { echo "$(date '+%F %T') rg35xxh-music-idle: $*"; }
 
 rg35xxh-autosleep --music-playing || exit 0              # not playing: the normal auto-sleep
-[ -e "$FLAG" ] && exit 0                                 # the screen is already off
-for s in /sys/class/drm/card*-HDMI-*/status; do
-  [ "$(cat "$s" 2>/dev/null)" = connected ] && { log "HDMI connected, screen stays on"; exit 0; }
-done
+# HDMI prevents automatic blanking. An explicit button press still turns the screens off.
+if [ "${1:-}" != --now ]; then
+  for s in /sys/class/drm/card*-HDMI-*/status; do
+    [ "$(cat "$s" 2>/dev/null)" = connected ] && { log "HDMI connected, screen stays on"; exit 0; }
+  done
+fi
 # swayidle -w waits for its commands: the watch below runs in the background, so this returns
 # at once and swayidle keeps seeing input.
 watch() {
   exec 9>"$R/rg35xxh-music-idle.lock"
   flock -n 9 || exit 0
-  log "music playing, no input: screen off"
+  [ -e "$FLAG" ] && exit 0
+  log "music playing: screen off"
   rg35xxh-screen-off --music >>"${HOME}/.local/state/session/lowpower.log" 2>&1
+  # A wake removes the flag. Keep this one open so a quick second press can start its
+  # own watch while we sleep. Only act while the flag is still the one we opened.
+  command exec 8<"$FLAG" || exit 0
+  exec 9>&-
   quiet=0
-  while [ -e "$FLAG" ]; do
+  # shellcheck disable=SC3013  # dash has -ef
+  while [ "$FLAG" -ef /dev/fd/8 ]; do
     sleep 10
     if rg35xxh-autosleep --music-playing; then quiet=0; else quiet=$((quiet + 10)); fi
-    if [ "$quiet" -ge "$STOPPED" ] && [ -e "$FLAG" ]; then
+    # shellcheck disable=SC3013
+    if [ "$quiet" -ge "$STOPPED" ] && [ "$FLAG" -ef /dev/fd/8 ]; then
       log "music stopped ${quiet} s ago with the screen off: screen on, then auto-sleep"
-      rg35xxh-screen-on
+      rg35xxh-screen-on || exit 1
       exec rg35xxh-autosleep
     fi
   done

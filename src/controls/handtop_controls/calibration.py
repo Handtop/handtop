@@ -9,7 +9,9 @@ where they are (docs/services/input-daemon.md, "Stick calibration"; the arithmet
   roll    each stick around its edge; a ring fills with the directions measured
   trial   the new edge is on: the old and the new shape, Keep / Undo with a countdown"""
 import math
+import os
 import subprocess
+import time
 
 import cairo
 import gi
@@ -23,7 +25,7 @@ from rg35xxh_inputd import config, sticks  # noqa: E402
 TRIAL_SECONDS = 30      # longer than for the buttons: there is time to roll both sticks once more
 HANDS_OFF_SECONDS = 3
 READ_MS = 50
-DAEMON = ["pkill", "-USR1", "-x", "-f", r"python3 -m rg35xxh_inputd\.daemon"]     # as rg35xxh-recenter-sticks
+ANSWER_SECONDS = 3      # includes the driver's reopen and ten samples
 
 
 class Request(buttontest.Request):
@@ -31,7 +33,16 @@ class Request(buttontest.Request):
     phase = "show"
 
     def text(self):
-        return f"{self.id} {self.phase}"
+        text = f"{self.id} {self.phase}"
+        return text if self.phase == "show" else f"{text} {config.trial_clock()}"
+
+    def read(self):
+        data = super().read()
+        if data and data.get("phase") in ("centre", "roll"):
+            renewed = data.get("renewed")
+            if not isinstance(renewed, (int, float)) or not 0 <= config.trial_clock() - renewed < 2:
+                return None
+        return data
 
     def set_phase(self, phase):
         self.phase = phase
@@ -89,6 +100,7 @@ class CalibrationMixin:
         self.cal_timers = []
         self.cal_reach, self.cal_trace, self.cal_new = {}, {}, {}
         self.cal_until = 0
+        self.cal_message = self.cal_again = ""
         self.cal_saved = {}                    # reaches of the kept calibration
         self.cal_drawn = self.cal_back = None  # what is on screen; the grid under it
         self.cal_text = self._cal_label()
@@ -137,6 +149,7 @@ class CalibrationMixin:
                 self._error("Could not open the calibration", str(e))
                 return
             self.cal_state = "idle"
+            self.cal_message = ""
             self._cal_load()
             self.cal_timers = [GLib.timeout_add(buttontest.KEEP_MS, self._cal_keep_alive),
                                GLib.timeout_add(READ_MS, self._cal_read)]
@@ -165,21 +178,51 @@ class CalibrationMixin:
 
     def _cal_read(self):
         data = self.cal_req.read()
+        clock = config.trial_clock()
+        if self.cal_state in ("centre", "roll"):
+            if self.cal_state == "centre" and self.win.is_active() and data and data.get("phase") == "stopped" \
+                    and data.get("moved"):
+                self._cal_start("Not yet: a stick moved. ")
+                return True
+            if not self.win.is_active() or (data and data.get("phase") == "stopped"):
+                self._cal_undo("Calibration stopped. You can try again in desktop mode.")
+            elif self.cal_state == "centre" and clock >= self.cal_until + ANSWER_SECONDS:
+                self._cal_undo("Could not re-center the sticks. Try again.")
+            elif self.cal_req.phase == "prepare" and clock >= self.cal_until:
+                self._cal_phase("centre")
+            elif self.cal_state == "roll" and clock >= self.cal_until:
+                self._cal_undo("Calibration stopped. Try again.")
         if data is not None and data.get("phase") == self.cal_req.phase:
             self.cal_data = data
-            if self.cal_state == "roll":
+            if self.cal_state == "centre":
+                if self.cal_req.phase == "centre" and self._cal_phase("roll"):
+                    self.cal_state = "roll"
+                    self.cal_until = clock + ANSWER_SECONDS
+            elif self.cal_state == "roll":
+                # An unchanged answer may still be on disk after the daemon has gone away.
+                self.cal_until = data["renewed"] + ANSWER_SECONDS
                 self.cal_reach = data.get("reach") or {}
                 if len(self.cal_reach) == self.sticks:
                     self._cal_measured()
             elif self.cal_state == "trial":
                 for side, xn, yn in sticks.SIDES[:self.sticks]:
-                    self.cal_trace[side].add(data["now"].get(xn, 0), data["now"].get(yn, 0))
+                    trace = self.cal_trace[side]
+                    if side in self.cal_new and side in self.cal_reach:
+                        # Check raw travel: a clipped position always looks perfect beyond the edge.
+                        x, y = data["raw"].get(xn, 0), data["raw"].get(yn, 0)
+                        reach = self.cal_new[side].at(x, y)
+                        trace.add(x / reach, y / reach)
+                        if sum(math.hypot(*p) > 1.25 for p in trace.points.values()) >= 3:
+                            self._cal_undo("The roll was too short. Try again, pushing all the way to the edge.")
+                            break
+                    else:
+                        trace.add(data["now"].get(xn, 0), data["now"].get(yn, 0))
         elif self.cal_req.silent():
             self.cal_data = None
-        if self.cal_state == "trial" and config.trial_clock() >= self.cal_until:
+        if self.cal_state == "trial" and clock >= self.cal_until:
             self._cal_undo()
         # Both sticks at rest cost nothing: redraw only what looks different.
-        left = math.ceil(self.cal_until - config.trial_clock()) if self.cal_state in ("centre", "trial") else 0
+        left = max(0, math.ceil(self.cal_until - clock)) if self.cal_state in ("centre", "trial") else 0
         looks = (self.cal_state, self.cal_data, left)
         if looks != self.cal_drawn:
             self.cal_drawn = looks
@@ -191,21 +234,22 @@ class CalibrationMixin:
         self.cal_saved = {side: s.reach for side, s in sticks.saved().items()}
 
     # ---- the steps -----------------------------------------------------------------------------
-    def _cal_start(self):
+    def _cal_start(self, again=""):
+        self.cal_again = again
         self.cal_state = "centre"
         self.cal_until = config.trial_clock() + HANDS_OFF_SECONDS
         self.cal_reach = {}
-        self.cal_req.set_phase("roll")                 # from here on the sticks move nothing
-        self.cal_timers.append(GLib.timeout_add(HANDS_OFF_SECONDS * 1000, self._cal_centre))
+        self.cal_req.id = str(time.monotonic_ns())    # never take a previous re-centre for this one
+        self._cal_phase("prepare")
         self._cal_show()
 
-    def _cal_centre(self):
-        self.cal_timers.pop()                          # this timer
-        if self.cal_state == "centre":
-            subprocess.run(DAEMON, check=False)
-            self.cal_state = "roll"
-            self._cal_show()
-        return False
+    def _cal_phase(self, phase):
+        try:
+            self.cal_req.set_phase(phase)
+            return True
+        except OSError:
+            self._cal_undo("Could not start calibration. Try again.")
+            return False
 
     def _cal_measured(self):
         """Every direction of the sticks in cal_reach is measured: try it."""
@@ -237,10 +281,9 @@ class CalibrationMixin:
                 self._error("Could not save the calibration", str(e))
         self._cal_undo()
 
-    def _cal_undo(self):
+    def _cal_undo(self, message=""):
         sticks.cancel_trial()
-        if self.cal_state == "centre" and len(self.cal_timers) > 2:
-            GLib.source_remove(self.cal_timers.pop())
+        self.cal_message = message
         self.cal_state = "idle"
         self._cal_load()
         try:
@@ -260,19 +303,24 @@ class CalibrationMixin:
         old_driver = bool(d) and not d.get("wide")
         note = ""
         if self.cal_state == "centre":
-            text = f"<b>Let go of {which}</b>   {left}"
+            text = f"<b>{self.cal_again}Let go of {which}</b>   " + (str(left) if left else "Re-centering…")
+            note = "Wait for Roll before you push."
         elif self.cal_state == "roll":
             text = f"<b>Roll {'each stick' if two else 'the stick'} slowly around its edge until the ring is full</b>"
-            note = f"At least twice around, all the way out. The D-pad and A still work the pointer; {which} don't." \
-                if two else "At least twice around, all the way out. The D-pad and A still work the pointer."
+            note = "At least twice around, all the way out. Hold Select for 1 s to cancel."
         elif self.cal_state == "trial":
             what = "Keep this calibration?" if self.cal_new else "Go back to uncalibrated sticks?"
             text = f"<b>{what}</b>   Undone in {left} s unless you choose Keep."
             note = f"Roll {it} once more to check: the line you draw should follow the " + \
                    ("circle." if self.cal_new else "dashed outline.")
         elif old_driver:
-            text = "<b>Restart the handheld first</b>"
-            note = "Calibration needs the new stick driver, which starts with the next restart."
+            overrides = f"/usr/lib/modules/{os.uname().release}/updates/handtop-recovery"
+            if os.path.isfile(overrides + "/rocknix-singleadc-joypad.ko"):
+                text = "<b>The previous stick driver is selected</b>"
+                note = "To switch back, put joypad=current in recovery.txt on the boot partition and restart."
+            else:
+                text = "<b>Restart the handheld first</b>"
+                note = "Calibration needs the new stick driver, which starts with the next restart."
         elif not d:
             text = "Waiting for the controls…"
         elif len(done) >= self.sticks:
@@ -282,8 +330,9 @@ class CalibrationMixin:
         else:
             text = "<b>Not calibrated.</b> A push reaches its full effect well before the edge."
         if self.cal_state == "idle" and not old_driver:
-            note = ("Outline: how it was before. Dot: the stick now. " if done else "") + \
-                   "For every profile, and in games and External Controller modes too. Re-center helps when the pointer drifts."
+            note = self.cal_message or (("Outline: how it was before. Dot: the stick now. " if done else "") +
+                                        "For every profile, and in games and External Controller modes too. "
+                                        "Re-center helps when the pointer drifts.")
         if self.cal_text.get_label() != text:
             self.cal_text.set_markup(text)
         if self.cal_note.get_text() != note:

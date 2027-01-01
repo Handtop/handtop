@@ -348,6 +348,17 @@ class Painter:
         n = 2 if n is True else 0 if n is False else int(n)
         return tuple(zip(self.layout.sticks[:n], ("l3", "r3")))
 
+    def _stick_caps(self, sticks):
+        """Use the same pixel offsets and highlights for drawing and deciding when to redraw."""
+        for i, ((x, y, radius), btn) in enumerate(self._sticks()):
+            ax, ay = sticks[2 * i], sticks[2 * i + 1]
+            travel = round(radius * 6 / 19)
+            ox, oy = round((ax - 128) / 128 * travel), round((ay - 128) / 128 * travel)
+            lit = self.stick_clicks and self.pressed(btn)
+            moved = abs(ax - 128) > 12 or abs(ay - 128) > 12
+            edge = self.pal["LIT_EDGE"] if lit or moved else self.pal["PART_EDGE"]
+            yield (x, y, radius), btn, ox, oy, lit, edge
+
     def expanded_x(self, x):
         """Move the right-hand controls outward as the body and its screen get wider."""
         return x + self.extra_width if self.layout.spread and x > PW // 2 else x
@@ -668,19 +679,14 @@ class Painter:
             self.circle(cr, x, y, radius, fill, P["LIT_EDGE"] if lit else P["PART_EDGE"], odd=True)
             self.face[label] = (x, y, lit)
         # sticks (lower left / lower right): recessed ring + cap that moves
-        for i, ((x, y, radius), btn) in enumerate(self._sticks()):
-            ax, ay = sticks[2 * i], sticks[2 * i + 1]
+        for (x, y, radius), btn, ox, oy, lit, edge in self._stick_caps(sticks):
             x = self.expanded_x(x)
             if layout.stick_surround:
                 r = layout.stick_surround
                 self.rrect(cr, x - r, y - r, r * 2, r * 2, 5, P["BODY_SHADE"], P["BODY_EDGE"])
             self.circle(cr, x, y, radius, P["BODY_SHADE"], P["PART_EDGE"])
-            travel = round(radius * 6 / 19)
-            ox, oy = round((ax - 128) / 128 * travel), round((ay - 128) / 128 * travel)
-            lit = self.stick_clicks and self.pressed(btn)
-            moved = abs(ax - 128) > 12 or abs(ay - 128) > 12
-            self.circle(cr, x + ox, y + oy, round(radius * 12 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]),
-                        P["LIT_EDGE"] if (lit or moved) else P["PART_EDGE"])
+            self.circle(cr, x + ox, y + oy, round(radius * 12 / 19),
+                        P["LIT"] if lit else self.idle_button_fill(btn, P["PART"]), edge)
             self.circle(cr, x + ox, y + oy, round(radius * 8 / 19), P["LIT"] if lit else self.idle_button_fill(btn, P["CAP"]))
         self._draw_small_buttons(cr)
 

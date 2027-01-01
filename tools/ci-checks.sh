@@ -27,8 +27,8 @@ for f in "${FILES[@]}"; do
     '#!/bin/sh'*|'#!/usr/bin/env sh'*) SH+=("$f"); continue ;;
     '#!/bin/bash'*|'#!/usr/bin/env bash'*) BASH_+=("$f"); continue ;;
   esac
-  if head -n5 "$f" | grep -q '^# shellcheck shell=sh'; then SH+=("$f")
-  elif head -n5 "$f" | grep -q '^# shellcheck shell=bash' || [[ "$f" == *.sh ]]; then BASH_+=("$f")
+  if head -n5 "$f" | grep '^# shellcheck shell=sh' >/dev/null; then SH+=("$f")
+  elif head -n5 "$f" | grep '^# shellcheck shell=bash' >/dev/null || [[ "$f" == *.sh ]]; then BASH_+=("$f")
   fi
 done
 
@@ -43,7 +43,7 @@ shellcheck -S warning "${SH[@]}" "${BASH_[@]}" || bad "shellcheck found warnings
 PY=()
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || continue
-  if [[ "$f" == *.py ]] || head -n1 "$f" | grep -qE '^#!.*python'; then PY+=("$f"); fi
+  if [[ "$f" == *.py ]] || head -n1 "$f" | grep -E '^#!.*python' >/dev/null; then PY+=("$f"); fi
 done
 step "py_compile (${#PY[@]} Python files)"
 for f in "${PY[@]}"; do
@@ -212,6 +212,8 @@ python3 tools/profiles/check.py || bad "profile validation"
 step "FFmpeg build guards"
 bash tools/ffmpeg-inputs.sh || bad "FFmpeg input record"
 python3 -m pytest -q -p no:cacheprovider build/pkg/tests/test_ffmpeg_build.py || bad "pytest (FFmpeg build guards)"
+step "Package build guards"
+python3 -m pytest -q -p no:cacheprovider build/pkg/tests/test_build_packages.py || bad "pytest (package build guards)"
 
 # ---- Wi-Fi import, from a copy whose path has a space (audit 2026-10-30, L03)
 step "Wi-Fi import test (path with a space)"

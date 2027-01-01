@@ -250,6 +250,50 @@ class ReporterTest(unittest.TestCase):
         self.assertIn("Nothing was posted.", self.labels())
         self.sender.send_one.assert_not_called()
 
+    def test_abandoned_collection_cannot_advance_or_change_the_next_problem(self):
+        for old_first in (True, False):
+            with self.subTest(old_first=old_first), patch.object(self.window, "_run") as run:
+                self.click("Report a problem")
+                old = run.call_args.args[1]
+                self.key_back()
+                self.click("Report a problem")
+                current = run.call_args.args[1]
+                self.window.title_entry.set_text("New problem")
+                self.click("Continue")
+                if old_first:
+                    old(draft("problem"))
+                    self.assertEqual(self.window.view, "collecting")
+                    self.assertIsNotNone(self.window.collecting)
+                current(draft("problem"))
+                self.click("Leave all out")
+                self.click("Continue")
+                if not old_first:
+                    old(draft("problem"))
+                self.assertEqual([e["line"] for e in self.window.draft["events"]], ["[REDACTED]"] * 2)
+                self.window.home()
+
+    def test_submit_uses_the_exact_preview_even_if_the_draft_changes(self):
+        self.problem()
+        self.click("Leave all out")
+        self.click("Continue")
+        exact = next(text for text in self.labels() if "_No description._" in text)
+        self.window.draft["events"][0]["line"] = "unexpected"
+        self.window.draft["device"]["model"] = "unexpected"
+        self.queue.submit.side_effect = OSError("stop before sending")
+        self.click("Submit as public issue")
+        self.wait(lambda: self.window.view == "result")
+        title, body, _ = self.app.render.render(self.queue.submit.call_args.args[0])
+        self.assertEqual(title + "\n\n" + body, exact)
+
+    def test_an_incomplete_key_still_needs_editing_after_other_text_is_removed(self):
+        self.problem()
+        self.window.draft["text"] = "test@example.org\n-----BEGIN PRIVATE KEY-----\ndummy"
+        self.click("Continue")
+        self.click("Take it out")
+        self.assertIn("Go back to edit", " ".join(self.labels()))
+        self.assertEqual(self.window.draft["text"], "<email>\n-----BEGIN PRIVATE KEY-----\ndummy")
+        self.assertFalse(any(w.get_label() == "Take it out" for w in children(self.window.page, Gtk.Button)))
+
     def test_continue_waits_for_a_slow_collection(self):
         started, release = threading.Event(), threading.Event()
 

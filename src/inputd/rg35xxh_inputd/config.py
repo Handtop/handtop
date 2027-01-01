@@ -29,9 +29,10 @@ import math
 import os
 import re
 import time
+from functools import cache, lru_cache
 
 from . import device_profile
-from .core import (DEFAULT_BINDINGS, DEFAULT_SETTINGS, ONE_STICK_BINDINGS, STICK_ROLES,
+from .core import (Core, DEFAULT_BINDINGS, DEFAULT_SETTINGS, ONE_STICK_BINDINGS, STICK_ROLES,
                    STICKLESS_BINDINGS, STICKS)
 
 SYSTEM = "/etc/rg35xxh/input.conf"
@@ -130,17 +131,58 @@ MIN_POINTER_SPEED = 60.0       # px/s: slower than this, by stick or D-pad, coun
 MAX_USABLE_DEADZONE = 0.6      # beyond this the stick hardly moves the pointer
 
 
+@cache
+def _stick_clicks():
+    # The stick count alone doesn't promise a press switch under each stick.
+    try:
+        from handtop_profile import load
+    except ImportError:
+        return True
+    profile = load()
+    return profile is None or profile.get("input.l3_r3", True)
+
+
+def reachable(settings, bindings, sticks):
+    """Desktop actions after role resolution, excluding absent buttons on either side of a combo."""
+    b = Core._resolve(settings, bindings)
+    missing = {prefix + d for *_, prefix in STICKS[sticks:] for d in DPAD_NAMES}
+    clicks = sticks if sticks and _stick_clicks() else 0
+    missing.update(("l3", "r3")[clicks:])
+    return {k: v for k, v in b.items() if not missing.intersection(k.split("+"))}
+
+
+def scroll_control(settings, bindings, sticks):
+    """(button to hold or None, usable sticks or an empty list for the D-pad), or no way to scroll."""
+    if not settings["scroll_speed"]:
+        return None
+    roles = [settings[key] for key, *_ in STICKS[:sticks]]
+    if "scroll" in roles:
+        return None, [i for i, role in enumerate(roles) if role == "scroll"]
+    pointers = [i for i, role in enumerate(roles) if role == "pointer"]
+    b = reachable(settings, bindings, sticks)
+    # Core defers a first button until release, even if its partner is missing.
+    # F is already a modifier and takes effect on press.
+    first = {k.split("+")[0] for k, v in bindings.items() if "+" in k and v != "none"}
+    for k, action in b.items():
+        if action != "scroll_modifier" or (k in first and k != "f"):
+            continue
+        held = k.split("+")
+        if pointers or all(b[d] == "pointer" and d not in held and not any(f"{p}+{d}" in b for p in held)
+                           for d in ("up", "down")):
+            return k, pointers
+    return None
+
+
 def minimal_problems(settings=None, bindings=None):
     """What a configuration takes away of the minimal controls: a list of short sentences, empty
     when the pointer still moves (stick, or the D-pad with all four directions on the pointer) and
     some button still gives a left click."""
     s = dict(DEFAULT_SETTINGS)
     s.update(settings or {})
-    b = dict(DEFAULT_BINDINGS)
-    b.update(bindings or {})
     out = []
     model = device_profile.current()
     has_sticks = model.has_sticks
+    b = reachable(s, bindings, model.sticks if has_sticks else 0)
     stick = s["pointer_max_speed"] >= MIN_POINTER_SPEED and any(
         s[role] == "pointer" and s[dz] <= MAX_USABLE_DEADZONE
         for role, dz, *_ in STICKS[:model.sticks if has_sticks else 0])
@@ -222,7 +264,27 @@ def read_links(path=None):
     return out
 
 
-def linked_profile(links, app_id):
+def link_problems(profile, cfg=None):
+    """Check a proposed link or the exact layers about to be applied on a live reload."""
+    if cfg is None:
+        # A trial temporarily replaces the profile and can hide a problem until it expires.
+        cfg = load_layers([(k, p) for k, p in layer_paths(profile) if k != "trial"])
+    path = profile_path(profile)
+    if cfg.app_settings and ("profile", path) not in cfg.files:
+        if profile != DEFAULT_PROFILE or os.path.exists(path):
+            return ["Could not read the profile."]
+    return minimal_problems(cfg.settings, cfg.bindings)
+
+
+@lru_cache(maxsize=1)
+def _safe_link(profile, profile_stamp, other_stamps):
+    problems = link_problems(profile)
+    if problems:
+        log.warning("controls: skipping linked profile %s: %s", profile, " ".join(problems))
+    return not problems
+
+
+def linked_profile(links, app_id, stamps=None):
     """The profile linked to app_id (compared without case: a link made from the app menu holds the
     desktop id, e.g. "thunar", while the window says "Thunar"), or None. A link to a profile whose
     file is gone counts as no link ("default" needs no file)."""
@@ -232,9 +294,17 @@ def linked_profile(links, app_id):
     if prof is None:
         low = app_id.lower()
         prof = next((p for a, p in links.items() if a.lower() == low), None)
-    if prof is None or not (prof == DEFAULT_PROFILE or os.path.exists(profile_path(prof))):
+    if prof is None:
         return None
-    return prof
+    # Reuse the existence check and the daemon's system and boot file stamps. A rejected link
+    # must not make housekeeping read and parse the files again every 100 ms.
+    file = _file_stamp(profile_path(prof))
+    if file[1] is None and prof != DEFAULT_PROFILE:
+        return None
+    if stamps is None:
+        stamps = stamp(prof)
+    overrides = tuple(st for st in stamps if st[0] in (SYSTEM, BOOT))
+    return prof if _safe_link(prof, file, overrides) else None
 
 
 def layer_paths(profile=None):
@@ -248,14 +318,15 @@ def stamp(profile=None):
     """Cheap change detector for the daemon's housekeeping: (path, inode, mtime_ns, size) of every
     layer file and the active-profile pointer (the inode catches an atomic replace within one
     timestamp tick); None for a missing file."""
-    out = []
-    for p in [active_file()] + [p for _, p in layer_paths(profile)]:
-        try:
-            st = os.stat(p)
-            out.append((p, st.st_ino, st.st_mtime_ns, st.st_size))
-        except OSError:
-            out.append((p, None, None, None))
-    return tuple(out)
+    return (_file_stamp(active_file()),) + tuple(_file_stamp(p) for _, p in layer_paths(profile))
+
+
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+        return path, st.st_ino, st.st_mtime_ns, st.st_size
+    except OSError:
+        return path, None, None, None
 
 
 # ----------------------------------------------------------------- parsing
@@ -328,6 +399,11 @@ def parse(cp, label="config"):
                 log.warning("%s: settings.%s: unknown setting", label, k)
     if cp.has_section("desktop"):
         for k, v in cp.items("desktop"):
+            # Older readers need the physical click when the only click is a stick direction.
+            if v == "click_left" and cp.has_option("stick_actions", k):
+                override = cp.get("stick_actions", k).strip()
+                if _ACTION_RE.match(override) and override != "pointer" and not _unknown_keys(override):
+                    v = override
             v = v.strip()
             if "+" in k:                                  # a combination: first+second
                 first, _, second = k.partition("+")
@@ -477,6 +553,10 @@ def load_layers(layers=None, now=None, profile=None):
     # "first+second = none" removes a combination a lower layer set (a profile can only list what
     # differs from the system layer)
     out.bindings = {k: v for k, v in out.bindings.items() if not ("+" in k and v == "none")}
+    # A file can change while the app stays in front, or a trial can expire between focus
+    # changes. Check the exact layers reaching the core. Manual profiles keep their trial path.
+    if profile and out.app_settings and out.trial_until is None and link_problems(profile, out):
+        return load_layers(now=now)
     log.info("config: %s", ", ".join(f"{k} {p}" for k, p in out.files) or "built-in defaults")
 
     return out

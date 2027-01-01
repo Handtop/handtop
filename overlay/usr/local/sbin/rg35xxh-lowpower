@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # Low-power state used by "Screen off": rg35xxh-lowpower on|on-audio|off   (root; allowed via sudoers)
 # on      : backlight off, CPU1-3 offline, powersave governors, audio DAC off, Wi-Fi power save (or off)
 # on-audio: the same with the audio DAC left on (the Music app's Screen off: one core at the
@@ -6,36 +6,83 @@
 #           measured 2026-11-17)
 # off     : restore everything (Wi-Fi power save back off).
 # The lights around the sticks go off and come back with it (handtop-stick-lights looks at $STATE).
-set -uo pipefail
-. /etc/rg35xxh/lowpower.conf 2>/dev/null || true
+set -u
+if [ -r /etc/rg35xxh/lowpower.conf ]; then . /etc/rg35xxh/lowpower.conf; fi
 GPU=/sys/devices/platform/soc/1800000.gpu/devfreq/1800000.gpu
 STATE=/run/rg35xxh-lowpower
+CPU=/sys/devices/system/cpu
+GOV=$CPU/cpufreq/policy0/scaling_governor
+
+# Login recovery also comes here directly. Never remove or replace the lock with the state.
+umask 077
+exec 9>>"$STATE.lock"
+flock -w 3 9 || exit 1
+
+dac() {
+  # A USB card can have number zero.
+  timeout -k 1 1 amixer -q -c Codec sset DAC "$1" || {
+    echo "rg35xxh-lowpower: cannot switch Codec DAC $1" >&2
+    return 1
+  }
+}
+wifi() {
+  if [ "${WIFI_OFF:-no}" = yes ]; then
+    timeout -k 1 2 nmcli radio wifi "$2"
+  else
+    for w in /sys/class/net/wl*; do
+      [ -d "$w" ] && timeout -k 1 1 iw dev "${w##*/}" set power_save "$1" 2>/dev/null
+    done
+  fi
+}
+snapshot() {
+  cat "$1" > "$2" && [ -s "$2" ]
+}
+
+restore() {
+  rc=0
+  # Try every restore even after an error. Keep the snapshot for a retry.
+  for c in 1 2 3; do echo 1 > "$CPU/cpu$c/online" || rc=3; done
+  if [ -s "$STATE/cpu-gov" ]; then cat "$STATE/cpu-gov" > "$GOV" || rc=3
+  else echo schedutil > "$GOV" || rc=3; fi
+  if [ -s "$STATE/gpu-gov" ]; then cat "$STATE/gpu-gov" > "$GPU/governor" || rc=3; fi
+  dac on         # logged if it fails, nothing to retry
+  wifi off on    # NetworkManager default (rtw88 stalls with it on)
+  for b in /sys/class/backlight/*/bl_power; do echo 0 > "$b" || rc=1; done
+  [ "$rc" = 0 ] || return "$rc"
+  rm -rf "$STATE"
+}
+
 case "${1:-}" in
   on|on-audio)
     [ -e "$STATE" ] && exit 0
-    mkdir -p "$STATE"
-    systemctl --no-block start handtop-stick-lights.service
-    cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor > "$STATE/cpu-gov" 2>/dev/null
-    cat "$GPU/governor" > "$STATE/gpu-gov" 2>/dev/null
-    for b in /sys/class/backlight/*/bl_power; do echo 4 > "$b"; done
-    for c in 1 2 3; do echo 0 > /sys/devices/system/cpu/cpu$c/online; done
-    echo powersave > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-    echo powersave > "$GPU/governor" 2>/dev/null
-    [ "$1" = on ] && amixer -q -c0 sset DAC off 2>/dev/null
-    if [ "${WIFI_OFF:-no}" = yes ]; then nmcli radio wifi off
-    else for w in /sys/class/net/wl*; do iw dev "$(basename "$w")" set power_save on 2>/dev/null; done; fi
+    mkdir "$STATE" || exit 1
+    # With no snapshot we must leave the hardware alone.
+    if ! snapshot "$GOV" "$STATE/cpu-gov" ||
+       { [ -e "$GPU/governor" ] && ! snapshot "$GPU/governor" "$STATE/gpu-gov"; }; then
+      rm -rf "$STATE"
+      exit 1
+    fi
+    # Unwind if the caller has gone away or the panel can't be switched. The rest only saves power:
+    # a step that fails is logged and Screen off goes on without it.
+    trap 'restore' EXIT
+    trap 'exit 1' HUP INT TERM
+    for b in /sys/class/backlight/*/bl_power; do echo 4 > "$b" || exit 1; done
+    for c in 1 2 3; do echo 0 > "$CPU/cpu$c/online"; done
+    echo powersave > "$GOV"
+    [ -s "$STATE/gpu-gov" ] && echo powersave > "$GPU/governor"
+    [ "$1" = on ] && dac off
+    wifi on off
+    trap - EXIT HUP INT TERM
     ;;
   off)
     [ -e "$STATE" ] || exit 0
-    for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu$c/online; done
-    cat "$STATE/cpu-gov" > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-    cat "$STATE/gpu-gov" > "$GPU/governor" 2>/dev/null
-    amixer -q -c0 sset DAC on 2>/dev/null
-    if [ "${WIFI_OFF:-no}" = yes ]; then nmcli radio wifi on
-    else for w in /sys/class/net/wl*; do iw dev "$(basename "$w")" set power_save off 2>/dev/null; done; fi   # NetworkManager default (rtw88 stalls with it on)
-    for b in /sys/class/backlight/*/bl_power; do echo 0 > "$b"; done
-    rm -rf "$STATE"
-    systemctl --no-block start handtop-stick-lights.service
+    restore || exit $?
     ;;
   *) echo "usage: $0 on|on-audio|off" >&2; exit 2 ;;
 esac
+
+# A restart always gives a finishing oneshot another run. Skip even the request without lights.
+if [ -e /sys/class/leds/rgb:kbd_backlight/brightness ]; then
+  # Leave the locks and the terminal behind. Even submitting a job can stall.
+  setsid -f timeout -k 1 2 systemctl --no-block restart handtop-stick-lights.service 8>&- 9>&- </dev/null >/dev/null 2>&1 || true
+fi

@@ -16,17 +16,38 @@ handtop-platform-h700: provides handtop-platform and depends on the modules pack
 handtop: depends on every Handtop package of this version.
 """
 import hashlib
+import io
 import json
 import os
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAINT = "Handtop <https://github.com/Handtop/handtop>"
 HOME = "https://github.com/Handtop/handtop"
 JOYPAD = "rocknix-joypad/rocknix-singleadc-joypad.ko"
+# Unmodified H700 20261001 module. Step 06 installs it at the same path as 06d.
+STOCK_JOYPAD = "fdbf9b97b86b86c0363aa851008a4747e7cfc2bea000a9d3979cb774839e9c14"
+
+
+def check_joypad(path):
+    with open(path, "rb") as driver:
+        if hashlib.sha256(driver.read()).hexdigest() == STOCK_JOYPAD:
+            raise SystemExit("stock joypad driver still installed: run 06d-joypad.sh")
+
+
+def check_archive(package, path, mode, content=None):
+    """Check the payload of each release, including the test suites' second build."""
+    data = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", package], timeout=120)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        files = [f for f in archive if f.name == "." + path]
+        if len(files) != 1 or not files[0].isfile() or files[0].mode != mode:
+            raise SystemExit(f"{package} needs one regular {path} with mode {mode:04o}")
+        if content is not None and archive.extractfile(files[0]).read() != content:
+            raise SystemExit(f"{package} has the wrong contents for {path}")
 
 
 def deb(outdir, name, version, arch, depends, short, long_, files=(), scripts=None, root=None, fields=None):
@@ -115,6 +136,7 @@ def firmware(root, kver):
     with open(os.path.join(os.path.dirname(HERE), "kernel", "usb-bluetooth", "firmware.txt")) as f:
         want = {"%s/%s" % (top, name) for line in f if (name := line.split("#", 1)[0].strip())}
     want.add("%s/licenses/firmware-realtek.gz" % top)
+    want.add("%s/licenses/btmtk-ISC" % top)
     if set(have) != want:
         raise SystemExit("firmware in the rootfs differs from firmware.txt: %s" % sorted(set(have) ^ want))
     return have
@@ -153,6 +175,7 @@ def main():
     files += firmware(root, kver)
     mod = "handtop-modules-h700-%s" % kver
     joy = "/usr/lib/modules/%s/%s" % (kver, JOYPAD)
+    check_joypad(root + joy)
     preinst = """#!/bin/sh
 set -e
 # These modules only fit the exact kernel on the boot partition (it changes only by reflashing).
@@ -189,6 +212,11 @@ fi
         " kernel %s (KERNEL sha256 %s)." % (kver, ksha), files, {"preinst": preinst, "postinst": postinst}, root,
         # The update worker reads it before scheduling: a card with another KERNEL needs a new image.
         fields={"Handtop-Kernel-SHA256": ksha, "Handtop-Kernel-Release": kver})
+    check_archive(os.path.join(outdir, f"handtop-core_{version}_arm64.deb"),
+                  "/usr/lib/systemd/system-sleep/handtop-resumed", 0o755)
+    with open(os.path.join(os.path.dirname(HERE), "kernel", "usb-bluetooth", "btmtk-ISC"), "rb") as notice:
+        check_archive(os.path.join(outdir, f"{mod}_{version}_arm64.deb"),
+                      f"/usr/lib/firmware/{kver}/licenses/btmtk-ISC", 0o644, notice.read())
     deb(outdir, "handtop-platform-h700", version, "all", ["%s (= %s)" % (mod, version)],
         "Handtop: Allwinner H700 platform", "Pulls in the kernel modules for the kernel this image has.",
         fields={"Provides": "handtop-platform (= %s)" % version, "Conflicts": "handtop-platform"})

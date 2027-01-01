@@ -3,6 +3,25 @@
 
 SYSFS=${RG35XXH_HWINIT_SYSFS:-/sys}
 
+# Finish before the session restores its mute. USB or HDMI can own card 0.
+if [ "${1:-}" = codec ]; then
+  for attempt in 1 2 3 4 5; do
+    if amixer -c Codec -q sset DAC on 2>/dev/null; then
+      break
+    fi
+    if [ "$attempt" = 5 ]; then
+      echo "rg35xxh-hwinit: could not enable the Codec DAC" >&2
+      break
+    fi
+    sleep 0.05
+  done
+  # The codec defaults to about -21 dB. PipeWire handles user volume.
+  amixer -c Codec -q sset DAC 100% || echo "rg35xxh-hwinit: Codec DAC volume failed" >&2
+  amixer -c Codec -q sset "Line Out" 100% on || echo "rg35xxh-hwinit: Codec Line Out failed" >&2
+  amixer -c Codec -q sset Speaker on || echo "rg35xxh-hwinit: Codec Speaker failed" >&2
+  exit 0
+fi
+
 # CPU: one policy for all four cores.
 for p in "$SYSFS"/devices/system/cpu/cpufreq/policy*; do
   [ -w "$p/scaling_governor" ] && echo schedutil > "$p/scaling_governor"
@@ -48,7 +67,7 @@ if profile_get id >/dev/null; then
     set_led_function "$status" 0
   fi
   if rgb=$(profile_get outputs.rgb_leds) && [ "$rgb" = true ]; then
-    set_led_function kbd_backlight 0
+    write_led "$SYSFS/class/leds/rgb:kbd_backlight/brightness" 0
     systemctl --no-block start handtop-stick-lights.service      # as chosen in Controls; off until then
   fi
 else
@@ -62,12 +81,5 @@ fi
 if [ "$(profile_get outputs.hdmi_5v)" = true ]; then
   modprobe handtop-hdmi-5v || echo "rg35xxh-hwinit: no 5 V for HDMI on battery" >&2
 fi
-
-# Audio codec: DAC + Line Out at 100% (user volume is handled by PipeWire).
-# Audio codec: DAC on, ALSA master at 100% (user volume is handled by PipeWire).
-amixer -c0 -q sset DAC on 2>/dev/null
-amixer -c0 -q sset DAC 100% 2>/dev/null      # codec mixer defaults are ~-21 dB: speaker inaudible
-amixer -c0 -q sset "Line Out" 100% on 2>/dev/null
-amixer -c0 -q sset Speaker on 2>/dev/null
 
 exit 0

@@ -27,10 +27,17 @@ def press(tmp_path, players, command="play-pause"):
     ({"mpv": "Paused", "chromium.instance12": "Playing"}, ["chromium.instance12 play-pause"]),
     ({"chromium.instance12": "Stopped", "mpv": "Paused", "mpv.instance9": "Paused"}, ["mpv play-pause"]),
     ({"chromium.instance12": "Stopped"}, []),
+    ({"chromium.instance12": "Stopped", "handtop_music": "Stopped"}, ["handtop_music play-pause"]),
+    ({"handtop_music": "Stopped", "mpv": "Paused"}, ["mpv play-pause"]),
     ({}, []),
 ])
 def test_the_playing_one_then_the_paused_one(tmp_path, players, want):
     assert press(tmp_path, players) == (0, want)
+
+
+def test_only_play_starts_a_stopped_song(tmp_path):
+    assert press(tmp_path, {"handtop_music": "Stopped"}, "next") == (0, [])
+    assert press(tmp_path, {"handtop_music": "Stopped"}, "play") == (0, ["handtop_music play"])
 
 
 def test_refuses_anything_else(tmp_path):

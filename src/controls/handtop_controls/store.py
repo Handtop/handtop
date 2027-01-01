@@ -18,7 +18,7 @@ import sys
 sys.path.append("/usr/local/lib/rg35xxh-inputd")       # appended: a copy earlier on the path wins (tests)
 from rg35xxh_inputd import config  # noqa: E402
 from rg35xxh_inputd import macros  # noqa: E402
-from rg35xxh_inputd.core import DEFAULT_BINDINGS, DEFAULT_SETTINGS  # noqa: E402
+from rg35xxh_inputd.core import DEFAULT_BINDINGS, DEFAULT_SETTINGS, STICK_DIRS  # noqa: E402
 
 TRIAL_SECONDS = 15
 # Settings that move the pointer: a change goes through the trial, like every button and [hardware].
@@ -148,7 +148,7 @@ def _fmt(v):
     return str(v)
 
 
-def _stick_lines(keys, settings):
+def _stick_lines(keys, settings, source):
     """The lines a file needs so that it reads back the same, and so that v0.6.5 still understands
     what it can after going back to it: in a file, deadzone alone means both sticks, and swap_sticks
     is the old name for the two usual roles the other way round."""
@@ -158,14 +158,27 @@ def _stick_lines(keys, settings):
         else:
             keys.pop("deadzone_right", None)
     roles = (settings["stick_left"], settings["stick_right"])
-    if ("stick_left" in keys or "stick_right" in keys) and roles in (config.SWAPPED, config.NOT_SWAPPED):
-        keys["swap_sticks"] = roles == config.SWAPPED
+    model = config.device_profile.current()
+    if model.has_sticks and model.sticks == 2:
+        if ("stick_left" in keys or "stick_right" in keys) and roles in (config.SWAPPED, config.NOT_SWAPPED):
+            keys["swap_sticks"] = roles == config.SWAPPED
+    elif source:
+        # The old swap is dormant here. Preserve it for a second handheld, unless it would
+        # turn an explicit Scroll + Pointer into an ignored two-stick swap on this one.
+        cp = config._read(source)
+        if cp and cp.has_option("settings", "swap_sticks"):
+            try:
+                swap = cp.getboolean("settings", "swap_sticks")
+            except ValueError:
+                return keys
+            if not swap or (keys.get("stick_left"), keys.get("stick_right")) != config.SWAPPED:
+                keys["swap_sticks"] = swap
     return keys
 
 
-def to_ini(values, base=None, extra=None):
+def to_ini(values, base=None, extra=None, source=None):
     """INI text with every key whose value differs from base (both Values; None: every key).
-    extra: leading sections."""
+    extra: leading sections. source: original profile for settings dormant on this model."""
     out = io.StringIO()
     if extra:
         for sec, kv in extra.items():
@@ -176,10 +189,25 @@ def to_ini(values, base=None, extra=None):
     for sec in ("settings", "desktop", "hardware"):
         keys = {k: v for s, k, v in values.items() if s == sec and (base is None or v != base.get(s, k))}
         if sec == "settings" and base is not None:
-            keys = _stick_lines(keys, values.settings)
+            keys = _stick_lines(keys, values.settings, source)
+        if sec == "desktop" and any(values.bindings.get(k) == "click_left" for k in STICK_DIRS):
+            # v0.6.5 ignores stick directions, including in trials before the first restart.
+            # Keep a physical click there and let the new reader restore the user's action.
+            model = config.device_profile.current()
+            b = config.reachable(values.settings, values.bindings, model.sticks if model.has_sticks else 0)
+            locked = boot_values()[1]
+            if not any(v == "click_left" and k not in STICK_DIRS and locked.get(k, v) == v for k, v in b.items()):
+                buttons = ("a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start",
+                           "l3", "r3", "f", "vol_down", "vol_up", "power")
+                button = next((k for k in buttons if k in b and k not in locked), "a")
+                out.write(f"[stick_actions]\n{button} = {values.bindings[button]}\n\n")
+                keys[button] = "click_left"
         lines = [f"{k} = {_fmt(v)}" for k, v in keys.items()]
-        if sec == "desktop" and base is not None:     # a lower layer's combination taken out
-            lines += [f"{k} = none" for k in base.bindings if "+" in k and k not in values.bindings]
+        if sec == "desktop":
+            # A trial replaces the profile but still inherits system combinations. Cancel
+            # removed ones there too, or a button that should be holdable still waits for a tap.
+            lower = base or system_values()
+            lines += [f"{k} = none" for k in lower.bindings if "+" in k and k not in values.bindings]
         if lines:
             out.write(f"[{sec}]\n" + "\n".join(lines) + "\n\n")
     return out.getvalue()
@@ -219,7 +247,7 @@ def write_profile(name, values):
     if not config.PROFILE_RE.match(name):
         raise ValueError(f"not a profile name: {name!r}")
     _write_atomic(config.profile_path(name), "# Handtop controls profile (Controls app)\n"
-                  + to_ini(_unlocked(values, name), system_values()))
+                  + to_ini(_unlocked(values, name), system_values(), source=config.profile_path(name)))
 
 
 def set_active(name):
@@ -234,7 +262,7 @@ def new_profile(name, copy_from=None):
         return False
     v = profile_values(copy_from) if copy_from else system_values()
     _write_atomic(config.profile_path(name), "# Handtop controls profile (Controls app)\n"
-                  + to_ini(v, system_values()))
+                  + to_ini(v, system_values(), source=config.profile_path(copy_from) if copy_from else None))
     return True
 
 
@@ -287,6 +315,9 @@ def link_app(app_id, profile):
     """Link app_id to profile (replacing a link of the same app in any letter case)."""
     if not app_id or len(app_id) > 200 or app_id.lower() == APP_SELF or not config.PROFILE_RE.match(profile):
         raise ValueError(f"can't link {app_id!r} to {profile!r}")
+    issues = config.link_problems(profile)
+    if issues:
+        raise ValueError(" ".join(issues))
     ln = {a: p for a, p in links().items() if a.lower() != app_id.lower()}
     ln[app_id] = profile
     _write_links(ln)
@@ -330,8 +361,19 @@ def open_windows():
 
 # ------------------------------------------------------------------------- trials
 def problems(values):
-    """config.minimal_problems() for complete Values."""
-    return config.minimal_problems(values.settings, values.bindings)
+    """Check what will actually run, including boot overrides on a reset or a profile switch."""
+    settings, bindings, _ = boot_values()
+    s = {**values.settings, **settings}
+    b = {**values.bindings, **bindings}
+    b = {k: v for k, v in b.items() if not ("+" in k and v == "none")}
+    issues = config.minimal_problems(s, b)
+    model = config.device_profile.current()
+    sticks = model.sticks if model.has_sticks else 0
+    if not config.scroll_control(s, b, sticks):
+        before, _ = effective()
+        if config.scroll_control(before.settings, before.bindings, sticks):
+            issues.append("You would lose scrolling. Give a button Hold to scroll first.")
+    return issues
 
 
 def trial_left(until):
@@ -398,7 +440,7 @@ def export_profile(name, path):
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# Handtop controls profile \"{name}\" (exported by the Controls app). Import it in\n"
                 "# Controls > Advanced > Profiles, or copy lines into the boot partition's rg35xxh-input.conf.\n"
-                + to_ini(v, system_values()))
+                + to_ini(v, system_values(), source=config.profile_path(name)))
 
 
 def import_profile(path, name):
@@ -412,7 +454,7 @@ def import_profile(path, name):
     if not config.PROFILE_RE.match(name):
         raise ValueError(f"not a profile name: {name!r}")
     _write_atomic(config.profile_path(name), "# Handtop controls profile (Controls app)\n"
-                  + to_ini(v, system_values()))
+                  + to_ini(v, system_values(), source=path))
     return len(s) + len(b) + len(h)
 
 
@@ -462,7 +504,7 @@ def rename_macro_refs(old, new):
                 if a == "macro:" + old:
                     own.bindings[k] = "macro:" + new
             _write_atomic(config.profile_path(p), "# Handtop controls profile (Controls app)\n"
-                          + to_ini(own, system_values()))
+                          + to_ini(own, system_values(), source=config.profile_path(p)))
 
 
 def free_macro_name(base):

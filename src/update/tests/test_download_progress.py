@@ -91,7 +91,7 @@ def test_progress_cleanup(worker, fails):
 
     def download(_cmd, *, timeout, progress):
         assert timeout == 3600
-        assert not path.exists()
+        assert json.loads(path.read_text())["step"] == "fetch"
         os.write(progress.fd, b"dlstatus:1:28.1:downloading\n")
         progress.show()
         assert json.loads(path.read_text())["percent"] == 28.1
@@ -117,11 +117,11 @@ def test_progress_cleanup(worker, fails):
 def test_download_inherits_fd_and_updates_while_child_runs(worker, tmp_path):
     script = tmp_path / "child.py"
     script.write_text(
-        "import os, pathlib, sys, time\n"
+        "import json, os, pathlib, sys, time\n"
         "fd = int(sys.argv[2].split('=')[1])\n"
         "os.write(fd, b'dlstatus:1:28.1:downloading\\n')\n"
         "for _ in range(100):\n"
-        "    if pathlib.Path(sys.argv[3]).exists():\n"
+        "    if json.loads(pathlib.Path(sys.argv[3]).read_text()).get('percent') == 28.1:\n"
         "        print('saw progress')\n"
         "        break\n"
         "    time.sleep(0.02)\n")
@@ -219,6 +219,9 @@ def test_app_progress_requires_a_bounded_record_of_this_run(app_progress):
     assert app_worker.progress(now + 1) is None                  # left by an earlier run
     path.write_text(json.dumps({"step": "plan", "time": now - 40}))
     assert app_worker.progress(now - 60) == ("plan", None)       # a step can take long
+    for step in ("fetch", "keep"):
+        path.write_text(json.dumps({"step": step, "time": now - 40, "percent": 99}))
+        assert app_worker.progress(now - 60) == (step, None)
     valid = json.dumps({"time": now, "percent": 32.5})
     path.write_text(valid)
     assert app_worker.progress(now - 1) == ("fetch", 32.5)       # a worker without steps
@@ -279,7 +282,7 @@ def test_steps_follow_the_command_and_leave_nothing(worker):
 
         def fetch(_cmd, *, timeout, progress, check, cwd):
             assert (timeout, check, cwd) == (1800, False, "/tmp")
-            assert json.loads(path.read_text())["step"] == "plan"      # apt has not started fetching
+            assert json.loads(path.read_text())["step"] == "keep"
             os.write(progress.fd, b"dlstatus:1:10:x\n")
             progress.show()
             assert json.loads(path.read_text())["step"] == "keep"
@@ -351,3 +354,19 @@ def test_index_of_the_frozen_lists_lasts_for_one_download(worker, tmp_path):
     assert not Path(worker.FROZEN_CACHE).exists() and worker.apt_opts(True) == without
     Path(worker.FROZEN_CACHE).mkdir()                      # left by a power cut: never used
     assert worker.apt_opts(True) == without
+
+
+def test_transfer_boundaries_without_status_records(worker):
+    worker._showing.append(True)
+    steps = []
+    worker.show_step = steps.append
+    worker.os.memfd_create = lambda _: 12
+    worker.os.close = Mock()
+
+    def run(cmd, **kw):
+        steps.append("running")
+
+    worker.run = run
+    worker.download_archives(["apt-get"])
+    worker.download_archives(["apt-get"], "keep")
+    assert steps == ["fetch", "running", "keep", "running", "keep"]

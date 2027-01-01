@@ -44,9 +44,11 @@ class Shape:
     """One stick's reach by direction."""
 
     def __init__(self, reach):
-        self.reach = [float(r) for r in reach]
-        if len(self.reach) != BINS or not all(math.isfinite(r) and MIN_REACH <= r <= MAX_REACH for r in self.reach):
+        # Check bounds before converting: a JSON integer can be too large for a float.
+        if not isinstance(reach, list) or len(reach) != BINS or not all(
+                isinstance(r, (int, float)) and MIN_REACH <= r <= MAX_REACH for r in reach):
             raise ValueError("not a stick's reach")
+        self.reach = [float(r) for r in reach]
 
     def at(self, x, y):
         """Reach in the direction of x, y (between two measured directions: in proportion)."""
@@ -87,15 +89,22 @@ class Recorder:
         else:
             self.passes[i][-1] = max(self.passes[i][-1], r)
 
+    def _near(self, passes):
+        # A short first pass and a full second pass mustn't average out to a completed roll.
+        least = self.NEAR * max(passes)
+        return [r for r in passes if r >= least]
+
     def reach(self):
-        return [statistics.median(p) if p else 0.0 for p in self.passes]
+        return [statistics.median(self._near(p)) if p else 0.0 for p in self.passes]
 
     def progress(self):
         """Per direction: 0 not yet near the edge, 1 passed once, PASSES measured well enough."""
         reach = self.reach()
         seen = [r for r in reach if r]
-        least = max(MIN_REACH, self.NEAR * statistics.median(seen)) if seen else 0
-        return [min(self.PASSES, len(p)) if p and r >= least else 0 for p, r in zip(self.passes, reach)]
+        # Repeated small circles agree too, so a direction also has to come near what normally
+        # counts as full. A weak stick still gets there.
+        least = self.NEAR * max(NOMINAL, statistics.median(seen) if seen else 0)
+        return [min(self.PASSES, len(self._near(p))) if r >= least else 0 for p, r in zip(self.passes, reach)]
 
     def done(self):
         return min(self.progress()) == self.PASSES
@@ -143,30 +152,36 @@ def to_json(shapes, expires=None):
 def _read(file):
     try:
         with open(file, encoding="utf-8") as f:
-            data = json.loads(f.read(16384))
-        if not isinstance(data, dict) or data.get("version") != VERSION:
+            # One enormous integer mustn't trip the JSON decoder's digit limit for both sticks.
+            data = json.loads(f.read(16384), parse_int=lambda s: int(s) if len(s) <= 20 else None)
+        if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != VERSION:
             raise ValueError("unknown version")
+        if data.get("range") != WIDE or not isinstance(data.get("sticks"), dict):
+            raise ValueError("invalid stick data or range")
+        saved_unit = data.get("unit")
+        if not isinstance(saved_unit, str):
+            raise ValueError("missing unit")
+        current = unit()
+        if saved_unit and current and saved_unit != current:
+            log.info("%s: made on another handheld, not used", file)
+            return None
         return data
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError, OverflowError) as e:
         log.warning("%s: %s (ignored)", file, e)
         return None
 
 
 def _shapes(data, file):
     """The calibration in data, if it was made on this handheld."""
-    if data.get("unit") != unit():
-        log.info("%s: made on another handheld, not used", file)
-        return {}
     out = {}
-    sticks = data.get("sticks")
     for side, _, _ in SIDES:
-        reach = sticks.get(side) if isinstance(sticks, dict) else None
+        reach = data["sticks"].get(side)
         if reach is not None:
             try:
                 out[side] = Shape(reach)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 log.warning("%s: %s stick: not usable (ignored)", file, side)
     return out
 

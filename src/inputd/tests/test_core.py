@@ -197,6 +197,33 @@ def test_mode_switch_and_gamepad_mapping():
     assert [a for a in out if a[0] in ("rel", "wheel")] == []
 
 
+def test_gamepad_releases_the_keyboard_before_the_next_desktop_click():
+    c = Core(bindings={"l2": "key:KEY_LEFTCTRL"})
+    c.set_osk_visible(True)
+    for name in ("left", "l2", "a"):
+        c.button(name, True, 0)
+    out = c.button("start", True, 0.1)
+    assert ("osk", "release") in out and out.index(("osk", "release")) < out.index(("mode", "gamepad"))
+    assert c.osk_key_next is None and not c.osk_next_repeat
+    c.set_osk_visible(False)
+    for name in ("left", "l2", "a", "start"):
+        c.button(name, False, 0.2)
+    c.button("start", True, 1)
+    c.tick(2.1)
+    c.button("start", False, 2.2)
+    for name, action in (("a", ("mouse", "left")), ("l2", ("key", "KEY_LEFTCTRL"))):
+        assert c.button(name, True, 3) == [(*action, True)]
+        assert c.button(name, False, 3.1) == [(*action, False)]
+
+
+def test_gamepad_by_stick_forwards_both_edges_of_start():
+    c = Core({"stick_right": "actions"}, {"rs_up": "mode_gamepad"})
+    c.axis("ry", -1, 0)
+    assert ("mode", "gamepad") in c.tick(0.1)
+    assert c.button("start", True, 1) == [("pad_key", "BTN_START", 1)]
+    assert c.button("start", False, 1.1) == [("pad_key", "BTN_START", 0)]
+
+
 def test_start_tap_forwarded_hold_returns_to_desktop():
     c = Core()
     c.tick(0.0)
@@ -1164,6 +1191,16 @@ def test_button_test_ends_with_start_or_select_held():
         assert c.tick(2.01) == [] and not c.testing and c.test_ended == "hold"
         assert c.button(name, False, 2.2) == []         # its release does nothing
         assert c.button("a", True, 2.5) == [("mouse", "left", True)]
+
+
+def test_button_test_exit_cannot_modify_the_next_press():
+    c, _ = _testing(Core(bindings={"select+a": "copy"}))
+    c.button("f", True, 0.5)
+    c.button("select", True, 1)
+    c.tick(2.1)
+    assert c.test_ended == "hold"
+    assert c.button("a", True, 2.2) == [("mouse", "left", True)]
+    assert c.button("vol_up", True, 2.3) == [("cmd", "volume_up")]
 
 
 def test_button_test_ends_after_30_s_without_a_press():

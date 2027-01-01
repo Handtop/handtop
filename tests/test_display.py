@@ -75,7 +75,7 @@ def layout_calls(monkeypatch, tmp_path, mon, panel, layout="extend", *, osk=Fals
         flag.touch()
     calls = []
     monkeypatch.setattr(display, "outputs", lambda timeout=5: outs)
-    monkeypatch.setattr(display, "randr", lambda *a: calls.append(a))
+    monkeypatch.setattr(display, "randr", lambda *a: calls.append(a) or True)
     monkeypatch.setattr(display, "mode", lambda: layout)
     monkeypatch.setattr(display, "picker_open", flag.exists)
     display._apply(osk=osk)
@@ -132,10 +132,73 @@ def test_monitor_only_wakes_native_panel_for_keyboard(monkeypatch, tmp_path):
     mon = monitor(1920, 1080)
     panel = handheld()
     calls = layout_calls(monkeypatch, tmp_path, mon, panel, "monitor")
-    assert calls[-1] == ("--output", display.INTERNAL, "--off")
+    assert calls[-1] == ("--output", mon["name"], "--on", "--mode", "1920x1080@60.000Hz",
+                         "--transform", "normal", "--pos", "0,0", "--output", display.INTERNAL, "--off")
     calls = layout_calls(monkeypatch, tmp_path, mon, panel, "monitor", osk=True)
     assert calls[-1] == ("--output", display.INTERNAL, "--on", "--mode", "640x480@60.000Hz",
                          "--pos", "4000,0")
+
+
+@pytest.mark.parametrize("failure", ["unplug", "empty", "rejected", "wrong mode"])
+def test_monitor_only_recovers_and_publishes_panel_after_last_switch(monkeypatch, failure):
+    panel = handheld()
+    mon = monitor(1920, 1080)
+    outs = {o["name"]: o for o in (mon, panel)}
+    empty = False
+
+    def outputs(timeout=5):
+        nonlocal empty
+        if empty:
+            empty = False
+            return {}
+        return deepcopy(outs)
+
+    def randr(*args):
+        nonlocal empty
+        if "--off" in args:
+            panel["enabled"] = False
+            if failure == "unplug":
+                del outs[mon["name"]]
+            if failure == "wrong mode":
+                mon["modes"][0]["refresh"] = 50.0
+            empty = failure == "empty"
+            return failure != "rejected"
+        if args[1] == display.INTERNAL:
+            panel["enabled"] = True
+        return True
+
+    monkeypatch.setattr(display, "outputs", outputs)
+    monkeypatch.setattr(display, "randr", randr)
+    monkeypatch.setattr(display, "mode", lambda: "monitor")
+    monkeypatch.setattr(display, "notify_later", lambda *a, **kw: None)
+    monkeypatch.setattr(display, "mako_reload", lambda: None)
+    assert display.apply()[display.INTERNAL]["enabled"]
+    rects = json.loads(Path(display.POINTER_LAYOUT).read_text())
+    assert any(r["name"] == display.INTERNAL for r in rects)
+
+
+def test_layout_lock_covers_snapshot_through_pointer_publication(monkeypatch):
+    locked = []
+    monkeypatch.setattr(display.fcntl, "flock", lambda f, flags: locked.append(f))
+    monkeypatch.setattr(display, "mako_reload", lambda: None)
+
+    def snapshot(*args, **kwargs):
+        assert locked and not locked[-1].closed
+        return {display.INTERNAL: handheld()}
+
+    monkeypatch.setattr(display, "_apply", snapshot)
+    monkeypatch.setattr(display, "write_pointer_layout", snapshot)
+    display.apply()
+    assert locked[-1].closed
+
+
+def test_picker_does_not_disable_only_working_screen(monkeypatch):
+    panel = dict(handheld(), enabled=False)
+    ext = monitor(1920, 1080)
+    simulated_compositor(monkeypatch, ext, panel, reject=lambda args: "--on" in args)
+    monkeypatch.setattr(display, "picker_open", lambda: True)
+    display._apply()
+    assert ext["enabled"]
 
 
 def test_apply_recovers_native_panel_when_monitor_stays_off(monkeypatch):
@@ -283,9 +346,14 @@ def simulated_compositor(monkeypatch, ext, panel, *, reject=lambda args: False):
 
     def randr(_, name, *args):
         calls.append((name, *args))
-        o = state[name]
         if reject(args):
             return False
+        if "--output" in args:
+            split = args.index("--output")
+            assert args[split:] == ("--output", panel["name"], "--off")
+            panel["enabled"] = False
+            args = args[:split]
+        o = state[name]
         if "--off" in args:
             o["enabled"] = False
             return True
@@ -746,10 +814,60 @@ def test_display_lost_while_the_picker_is_open_is_left_to_kanshi_if_it_reports(h
     assert len(hotplug.pickers) == 1           # kanshi's, not a second one
 
 
-def test_display_lost_for_good_is_left_alone(hotplug):
+@pytest.mark.parametrize("kanshi", ["first", "late", "never"])
+def test_permanent_picker_unplug_cleans_up_once(hotplug, kanshi):
     hotplug.unplug()
+    lost = hotplug.now
+    if kanshi == "first":
+        hotplug.run("apply")
+    display.after_lost_display(lost)
+    assert hotplug.applied == ["kanshi: handheld only"]
+    if kanshi == "late":
+        hotplug.run("apply")
+    assert hotplug.sound == ["display-gone"] and len(hotplug.toasts) == 1
+    assert display.last_display()["gone"] is not None and not display.was_docked()
+    hotplug.plug()
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 1 and hotplug.sound[-1] == "display-connected"
+
+
+def test_failed_read_is_not_an_unplug(hotplug):
+    hotplug.outs.clear()
     display.after_lost_display(hotplug.now)
-    assert hotplug.pickers == [] and hotplug.applied == []
+    hotplug.run("apply")
+    assert not hotplug.sound and display.last_display()["gone"] is None
+
+
+def test_plug_in_an_open_picker_uses_latest_display_once(hotplug):
+    hotplug.picker = 123
+    st = {"ext": None, "current": "monitor", "confirm": None}
+    hotplug.run("connected")
+    hotplug.plug("new")
+    hotplug.run("connected")
+    assert display.refresh_picker(st, display.outputs(), False)
+    assert not display.refresh_picker(st, display.outputs(), False)
+    assert st["ext"]["serial"] == "new" and st["kept_spec"] == "1920x1080@60.000"
+    assert display.last_display()["key"] == display.monitor_key(st["ext"])
+    assert hotplug.applied == ["picker open"] and hotplug.sound == ["display-connected"]
+    assert not hotplug.pickers and display.picker_open()
+    st["confirm"] = {"spec": "1920x1080@60.000"}
+    hotplug.plug("replacement")              # no intervening kanshi hook
+    assert display.refresh_picker(st, display.outputs(), True)
+    assert st["confirm"] is None and st["ext"]["serial"] == "replacement"
+    assert hotplug.sound == ["display-connected"] * 2
+
+
+def test_plug_while_picker_closes_is_drained_after_unlock(hotplug, monkeypatch):
+    def closing(auto):
+        hotplug.picker = 123
+        hotplug.run("connected")
+        hotplug.picker = None
+        hotplug.plug("new")
+
+    monkeypatch.setattr(display, "run_picker", closing)
+    display.picker(False)
+    assert hotplug.sound == ["display-connected"] and len(hotplug.pickers) == 1
+    assert display.last_display()["key"].endswith("new")
 
 
 def test_open_picker_is_not_disturbed(hotplug):
@@ -817,3 +935,145 @@ def test_display_without_an_id_is_told_apart(fields, missing):
 def test_no_display_is_not_an_unidentified_one():
     assert not display.unidentified(None)
     assert display.describe(None) is None
+
+
+@pytest.mark.parametrize("layout", ["mirror", "monitor"])
+def test_rejected_mode_does_not_pass_with_a_different_active_mode(monkeypatch, layout):
+    mon = monitor(1920, 1080)
+    mon["modes"].extend([{"width": 640, "height": 480, "refresh": 60.0},
+                         {"width": 1920, "height": 1080, "refresh": 50.0, "preferred": True}])
+    panel = handheld()
+    notes = []
+    simulated_compositor(monkeypatch, mon, panel, reject=lambda args: "--pos" in args and "--transform" in args
+                         or "1920x1080@50.000Hz" in args)
+    monkeypatch.setattr(display, "mode", lambda: layout)
+    monkeypatch.setattr(display, "notify_later", lambda text, **kw: notes.append(text))
+    result = display._apply()
+    assert notes and panel["enabled"]
+    assert display.result_text(layout, result) is None
+    if layout == "mirror":
+        assert not mon["enabled"]             # no off-panel part of a larger desktop
+
+
+def test_fallback_must_match_its_own_rate(monkeypatch):
+    mon = monitor(1920, 1080)
+    mon["modes"].extend([{"width": 1280, "height": 720, "refresh": 60.0},
+                         {"width": 1920, "height": 1080, "refresh": 59.94, "preferred": True}])
+    simulated_compositor(monkeypatch, mon, handheld())
+    outs, ok = display.check(mon, "1280x720@60.000", "normal", "extend")
+    assert ok and display.current_mode(outs[mon["name"]])["refresh"] == 59.94
+
+
+@pytest.mark.parametrize("error", [subprocess.CalledProcessError, subprocess.TimeoutExpired])
+def test_log_hides_virtual_output_names_even_on_retry(monkeypatch, error):
+    name = "private-office\nHDMI-A-1"
+    ext = dict(monitor(1920, 1080), name=name)
+    outs = {name: ext, display.INTERNAL: handheld()}
+    calls = []
+
+    def fail(args, **kw):
+        calls.append(args)
+        if error == subprocess.TimeoutExpired:
+            raise error(args, 5)
+        raise error(1, args)
+
+    monkeypatch.setattr(display, "outputs", lambda timeout=5: outs)
+    monkeypatch.setattr(subprocess, "run", fail)
+    display.check(ext, "1280x720@60.000", "90", "extend")
+    assert calls and name in calls[0]
+    log = Path(display.LOG).read_text()
+    assert "private" not in log and "wlr-randr" in log and display.INTERNAL in log
+    assert "HDMI-A-1 on" in display.summary({"HDMI-A-1": ext})
+    assert "DP-123" not in display.summary({"DP-123": ext})
+
+
+@pytest.mark.parametrize("placeholder", ["", " Unknown ", "unknown", None])
+def test_no_identity_never_shares_settings_or_a_silent_return(hotplug, placeholder):
+    ext = hotplug.outs["HDMI-A-1"]
+    ext.update(make=placeholder, model=placeholder, serial=placeholder)
+    old = " ".join([placeholder or ""] * 3).strip() or ext["name"]
+    entry = {old: {"mode": "1920x1080@60.000", "transform": "90"}}
+    Path(display.MODES_FILE).write_text(json.dumps(entry))
+    assert display.saved_settings(ext) == (None, None)
+    display.save_spec(ext, "1920x1080@60.000", "270")
+    assert json.loads(Path(display.MODES_FILE).read_text()) == entry
+    assert "identified" in display.describe(ext).lower() and "basic" not in display.describe(ext)
+    hotplug.run("connected")
+    hotplug.event("charger")
+    hotplug.run("connected")
+    assert len(hotplug.pickers) == 2
+
+
+def test_anonymous_monitor_keeps_a_test_only_for_this_use(monkeypatch):
+    ext = dict(monitor(1920, 1080), make=None, model=None, serial=None)
+    simulated_compositor(monkeypatch, ext, handheld())
+    st = picker_state(ext)
+    st["rotation_sel"] = "90"
+    display.test_mode(st)
+    assert display.end_test(st, True)
+    assert not Path(display.MODES_FILE).exists()
+    monkeypatch.setattr(display, "mode", lambda: "extend")
+    display._apply(before_picker=st["ext"], temporary=st["temporary"])
+    assert ext["transform"] == "90"
+    monkeypatch.setattr(display, "mode", lambda: "mirror")
+    monkeypatch.setattr(display, "notify_later", lambda *a, **kw: None)
+    display._apply()
+    assert display.mirror_transforms() == {}
+
+
+def test_failed_monitor_commit_retries_when_panel_mode_is_unavailable(monkeypatch):
+    panel = dict(handheld(), enabled=False)
+    mon = monitor(1920, 1080)
+    simulated_compositor(monkeypatch, mon, panel,
+                         reject=lambda args: "--off" in args or "640x480@60.000Hz" in args)
+    monkeypatch.setattr(display, "mode", lambda: "monitor")
+    monkeypatch.setattr(display, "notify_later", lambda *a, **kw: None)
+    result = display._apply()
+    assert result[display.INTERNAL]["enabled"]
+
+
+def test_pending_event_survives_a_failed_picker_snapshot(hotplug):
+    hotplug.picker = 123
+    st = {"ext": None, "current": "extend"}
+    hotplug.run("connected")
+    hotplug.outs.clear()
+    assert not display.refresh_picker(st, {}, False)
+    hotplug.plug()
+    assert Path(display.PICKER_PID + ".pending").exists()
+    assert display.refresh_picker(st, display.outputs(), False)
+    assert hotplug.sound == ["display-connected"]
+
+
+def test_anonymous_monitor_keeps_the_live_rate_for_the_keyboard_only(monkeypatch):
+    ext = dict(monitor(1920, 1080), make=None, model=None, serial=None)
+    ext["modes"].append({"width": 1920, "height": 1080, "refresh": 59.94, "preferred": True})
+    simulated_compositor(monkeypatch, ext, handheld())
+    monkeypatch.setattr(display, "mode", lambda: "monitor")
+    display._apply(osk=True)
+    assert display.current_mode(ext)["refresh"] == 60
+    display._apply()
+    assert display.current_mode(ext)["refresh"] == 59.94
+
+
+def test_lost_picker_uses_the_original_power_drop_time(hotplug):
+    hotplug.event("charger")
+    hotplug.now += 1
+    hotplug.unplug()
+    lost = hotplug.now
+    display.after_lost_display(lost)
+    assert display.last_display()["gone"] == lost
+    hotplug.plug()
+    hotplug.run("connected")
+    assert not hotplug.pickers and hotplug.applied[-1] == "same display back after the charger"
+
+
+def test_picker_notices_a_same_key_replug_without_a_hook(hotplug):
+    hotplug.picker = 123
+    ext = hotplug.outs["HDMI-A-1"]
+    st = {"ext": deepcopy(ext), "current": "extend", "confirm": None}
+    ext["enabled"] = False
+    assert not display.refresh_picker(st, display.outputs(), False)
+    hotplug.plug()
+    assert display.refresh_picker(st, display.outputs(), False)
+    assert not display.refresh_picker(st, display.outputs(), False)
+    assert hotplug.sound == ["display-connected"]

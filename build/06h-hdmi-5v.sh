@@ -15,8 +15,11 @@ export ARCH=arm64 CROSS_COMPILE="$K/gcc15/bin/aarch64-none-linux-gnu-"
 [ -f "$K/rocknix.versions" ] || die "$K/rocknix.versions missing: run 06b-cedrus.sh first"
 DTSI="$T/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts"
 grep -q 'regulator-name = "boost"' "$DTSI" || die "ROCKNIX's device tree has no booster named boost any more"
-! grep -rq "hdmi-pwr-supply" "$T/arch/arm64/boot/dts/allwinner/"sun50i-h700-anbernic-*.dts* \
-  || die "ROCKNIX's device tree feeds the HDMI port itself now: check whether this step is still needed"
+if grep "hdmi-pwr-supply" "$T/arch/arm64/boot/dts/allwinner/"sun50i-h700-anbernic-*.dts* >/dev/null; then
+  die "ROCKNIX's device tree feeds the HDMI port itself now: check whether this step is still needed"
+elif [ "$?" != 1 ]; then
+  die "could not check the H700 device trees for an HDMI supply"
+fi
 
 M="$K/hdmi-5v"
 [ ! -e "$M" ] || safe_rm -r "$M"

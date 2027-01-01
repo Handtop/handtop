@@ -6,3 +6,4 @@ After=bluetooth.service
 Type=oneshot
 ExecStart=/usr/local/sbin/handtop-bluetooth-wake
 TimeoutStartSec=120
+TimeoutStopSec=2

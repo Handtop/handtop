@@ -29,7 +29,7 @@ def default(sink=None, source=None, autoswitch=True):
 def handheld(route="analog-output-speaker"):
     return [device(CODEC, "alsa_card.platform-5096000.codec", route, **{
         "device.form-factor": "internal", "device.description": "Built-in Audio"}),
-        node(55, "alsa_output.codec", device=CODEC)]
+        node(55, "alsa_output.codec", device=CODEC, **{"object.serial": 255})]
 
 
 HDMI_CARD = device(HDMI, state.HDMI_CARD, **{"device.form-factor": "internal", "device.description": "Display"})
@@ -160,6 +160,32 @@ def test_a_changed_setting_leaves_the_others_alone():
     assert state.mono(g) and not state.autoswitch(g)
     change(38, "sm-settings", (state.MONO, False))
     assert not state.mono(g)
+
+
+def test_numeric_device_descriptions_and_distinct_node_serials():
+    g = graph(device(BT, "bluez_card.AA", **{"device.description": 1234}),
+              node(11, "bluez_output.AA", device=BT, **{"object.serial": 100}),
+              node(12, "bluez_input.AA", "Audio/Source", BT, **{"object.serial": 101}))
+    assert [(i.name, i.node, i.serial) for i in state.outputs(g) + state.microphones(g)] == [
+        ("1234", 11, 100), ("1234", 12, 101)]
+
+
+def test_only_an_active_link_from_this_microphone_counts_for_its_meter():
+    def link(source, app, status="active"):
+        return {"id": 100 + app, "type": "PipeWire:Interface:Link", "info": {
+            "output-node-id": source, "input-node-id": app, "state": status}}
+
+    g = graph(node(7, "bluez_input.AA", "Audio/Source"), node(8, "usb", "Audio/Source"))
+    for i, name in enumerate(("idle", "usb", "monitor", state.OURS, "browser"), 1):
+        obj = node(i, name, "Stream/Input/Audio", **{"stream.monitor": i == 3})
+        obj["info"]["state"] = "running"
+        g.apply([obj])
+    g.apply([link(7, 1, "paused"), link(8, 2), link(7, 3), link(7, 4)])
+    assert not state.recording(g, 7)
+    g.apply([link(7, 5)])
+    assert state.recording(g, 7) == ["browser"]
+    g.objects[5]["info"]["state"] = "idle"
+    assert not state.recording(g, 7)
 
 
 @pytest.mark.parametrize("route,expected", [

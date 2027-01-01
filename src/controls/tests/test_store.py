@@ -364,3 +364,169 @@ def test_scroll_hint_follows_the_roles():
     assert "no stick" in hint(v, 2)
     v.bindings["y"] = "scroll_modifier"
     assert hint(v, 1).startswith("hold Y and use the stick") and "D-pad" in hint(v, 0)
+
+
+def _sticks(monkeypatch, count):
+    model = config.device_profile.current()._replace(has_sticks=bool(count), sticks=count)
+    monkeypatch.setattr(config.device_profile, "current", lambda: model)
+
+
+def test_stick_only_click_keeps_a_click_for_the_old_reader(tmp_path):
+    from rg35xxh_inputd.core import Core
+    v = store.system_values()
+    v.settings["stick_right"] = "actions"
+    v.bindings.update(a="key:KEY_Z", rs_up="click_left")
+    store.start_trial(v)
+    trial = config._read(config.trial_path())
+    assert trial.get("desktop", "a") == "click_left"  # a running older daemon knows no stick directions
+    store.keep(v)
+    store.export_profile("default", tmp_path / "out.conf")
+    store.import_profile(tmp_path / "out.conf", "Other")
+    store.link_app("reader", "Other")
+    for name in ("default", "Other"):
+        cp = config._read(config.profile_path(name))
+        assert cp.get("desktop", "a") == "click_left"
+        cfg = config.load_layers(profile=name)
+        c = Core(cfg.settings, cfg.bindings)
+        assert c.button("a", True, 0) == [("key", "KEY_Z", True)]
+        c.button("a", False, 0.1)
+        c.axis("ry", -1, 0.2)
+        assert ("mouse", "left", True) in c.tick(0.2)
+        c.axis("ry", 0, 0.3)
+        assert ("mouse", "left", False) in c.tick(0.3)
+
+
+@pytest.mark.parametrize("sticks,button", [(2, "ls_up"), (1, "rs_up"), (1, "r3"), (0, "l3"),
+                                           (0, "l3+a"), (1, "y+r3")])
+def test_only_reachable_clicks_count(monkeypatch, sticks, button):
+    _sticks(monkeypatch, sticks)
+    v = store.system_values()
+    v.settings["stick_right"] = "actions"
+    v.bindings.update({"a": "none", button: "click_left"})
+    assert any("left click" in p for p in store.problems(v))
+    v.bindings["select+a"] = "click_left"
+    assert not any("left click" in p for p in store.problems(v))
+
+
+def test_boot_lines_apply_before_warning_and_linking():
+    store.link_app("Reader", "default")
+    _profile("[desktop]\na = none\nls_up = click_left\n[settings]\nstick_left = actions\n", "Other")
+    v = store.profile_values("Other")
+    Path(config.BOOT).write_text("[settings]\nstick_left = off\n[desktop]\nup = none\n")
+    warnings = store.problems(v)
+    assert any("pointer" in p for p in warnings) and any("left click" in p for p in warnings)
+    with pytest.raises(ValueError, match="left click"):
+        store.link_app("reader", "Other")
+    assert store.links() == {"Reader": "default"}
+    Path(config.BOOT).write_text("[desktop]\nb = click_left\n")
+    assert store.problems(v) == []
+    store.link_app("reader", "Other")
+    assert store.linked_to("Reader") == "Other"
+
+
+def test_single_stick_keep_matches_the_trial(monkeypatch):
+    _sticks(monkeypatch, 1)
+    _profile(OLD + "stick_left = wasd\nstick_right = pointer\n")
+    v, _ = store.effective()
+    v.settings["stick_left"] = "scroll"
+    store.start_trial(v)
+    assert config.load_layers().settings["stick_left"] == "scroll"
+    store.keep(v)
+    assert _roles(store.effective()[0]) == ("scroll", "pointer")
+    assert "swap_sticks" not in Path(config.profile_path("default")).read_text()
+
+
+@pytest.mark.parametrize("sticks", [0, 1])
+@pytest.mark.parametrize("other", ["", "stick_left = scroll\nstick_right = pointer\n"])
+def test_legacy_swap_survives_unrelated_edits(monkeypatch, tmp_path, sticks, other):
+    _sticks(monkeypatch, sticks)
+    _profile(OLD + "swap_sticks = yes\n" + other)
+    v, _ = store.effective()
+    assert _roles(v) == config.NOT_SWAPPED
+    v.settings["scroll_speed"] = 12
+    store.write_profile("default", v)
+    store.new_profile("Copy", copy_from="default")
+    store.export_profile("Copy", tmp_path / "out.conf")
+    store.import_profile(tmp_path / "out.conf", "Imported")
+    _sticks(monkeypatch, 2)
+    for name in ("default", "Copy", "Imported"):
+        assert _roles(store.profile_values(name)) == config.SWAPPED
+
+
+def test_swap_lock_covers_directions_and_trial_uses_boot_binding():
+    from handtop_controls import actions
+    _profile(OLD + "stick_left = actions\nstick_right = pointer\n[desktop]\na = none\nls_up = click_left\n")
+    Path(config.BOOT).write_text("[desktop]\nrs_up = key:KEY_Z\n")
+    v, cfg = store.effective()
+    assert actions.swap_lock(cfg.locked) == ("desktop", "rs_up")
+    assert actions.swap_lock({"settings.stick_right"}) == ("settings", "stick_right")
+    assert actions.swap_lock({"settings.deadzone", "desktop.y"}) is None
+    assert any("left click" in p for p in store.problems(actions.swap_sticks(v)))
+    assert store.profile_values("default").bindings["ls_up"] == "click_left"
+
+
+@pytest.mark.parametrize("sticks", [0, 1, 2])
+def test_scroll_warning_and_hint_require_a_holdable_button(monkeypatch, sticks):
+    from handtop_controls import actions
+    _sticks(monkeypatch, sticks)
+    assert actions.button_actions("y", sticks).count(actions.SCROLL_MODIFIER) == 1
+    v = store.system_values()
+    v.settings["stick_right"] = "wasd"
+    v.bindings.update({"y": "scroll_modifier", "y+a": "copy", "rs_up": "scroll_modifier"})
+    assert any("scroll" in p for p in store.problems(v))
+    assert "hold Y" not in actions.scroll_hint(v, sticks)
+    v.bindings["select+b"] = "scroll_modifier"
+    assert store.problems(v) == []
+    assert "Select + B" in actions.scroll_hint(v, sticks)
+    v.bindings["x"] = "scroll_modifier"
+    assert "hold X" in actions.scroll_hint(v, sticks)
+
+
+def test_scroll_hint_requires_a_stick_or_usable_dpad(monkeypatch):
+    from handtop_controls import actions
+    _sticks(monkeypatch, 1)
+    v = store.system_values()
+    v.settings["stick_left"] = "arrows"
+    v.bindings.update(up="none", down="none", left="none", right="none")
+    assert "hold Y" not in actions.scroll_hint(v, 1)
+    assert any("scroll" in p for p in store.problems(v))
+    v.settings["stick_left"] = "pointer"
+    assert "hold Y and use the stick" in actions.scroll_hint(v, 1)
+    assert store.problems(v) == []
+
+
+def test_legacy_click_avoids_a_boot_locked_button():
+    Path(config.BOOT).write_text("[desktop]\na = none\n")
+    v, _ = store.effective()
+    v.settings["stick_right"] = "actions"
+    v.bindings["rs_up"] = "click_left"
+    store.write_profile("default", v)
+    cp = config._read(config.profile_path("default"))
+    assert cp.get("desktop", "b", fallback=None) == "click_left"
+    assert store.effective()[0].bindings["b"] == "click_right"
+
+
+@pytest.mark.parametrize("sticks,button", [(2, "r3"), (1, "f")])
+def test_legacy_click_uses_a_present_button_when_the_boot_file_binds_the_others(monkeypatch, sticks, button):
+    _sticks(monkeypatch, sticks)
+    locked = "a b x y l1 r1 l2 r2 select start l3".split()
+    Path(config.BOOT).write_text("[desktop]\n" + "".join(f"{k} = none\n" for k in locked))
+    v, _ = store.effective()
+    v.settings["stick_left"] = "actions"
+    v.bindings["ls_up"] = "click_left"
+    store.write_profile("default", v)
+    cp = config._read(config.profile_path("default"))
+    assert cp.get("desktop", button, fallback=None) == "click_left"
+    assert store.effective()[0].bindings[button] == v.bindings[button]
+
+
+def test_trial_drops_a_system_combo_that_prevents_holding_y(monkeypatch):
+    _sticks(monkeypatch, 1)
+    Path(config.SYSTEM).write_text("[desktop]\ny+a = copy\n")
+    v = store.system_values()
+    del v.bindings["y+a"]
+    assert store.problems(v) == []
+    store.start_trial(v)
+    assert "y+a" not in config.load_layers().bindings
+    store.keep(v)
+    assert "y+a" not in config.load_layers().bindings

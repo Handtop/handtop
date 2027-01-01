@@ -25,8 +25,9 @@ struct hv_in {
 	int blocked;		/* sleep, shutdown or unload */
 	int charger;		/* a charger is connected, or that can't be read */
 	int battery;		/* %, 0 when it can't be read */
-	int plug;		/* the display's plug signal; 0 when it can't be read */
+	int plug;		/* the display's plug signal, negative if the driver isn't ready */
 	int search;		/* someone asked to look now (Display app) */
+	int events;		/* charger notifications since the last sample */
 };
 
 struct hv_state {
@@ -35,6 +36,7 @@ struct hv_state {
 	int stopped;		/* the rules forbade it at the last look */
 	int charging;
 	unsigned long long charger_came, search_end, look_end, next_look, next_long, gone_since;
+	unsigned long long charger_left;
 	const char *why;
 };
 
@@ -45,11 +47,25 @@ static inline void hv_start(struct hv_state *s)
 
 static inline const char *hv_forbidden(struct hv_state *s, const struct hv_in *in)
 {
+	if (in->blocked) {
+		s->charging = 0;	/* no reliable history across sleep */
+		s->charger_left = 0;
+		return "sleep, shutdown or unload";
+	}
+	/* A short insertion can already be over when we sample. After a known
+	 * removal the AXP717 also reports the same low level again about 50 ms
+	 * later. Don't interrupt a TV for that one echo.
+	 */
 	if (in->charger && !s->charging)
 		s->charger_came = in->now;
+	if (!in->charger && s->charging)
+		s->charger_left = in->now;
+	else if (!in->charger && in->events) {
+		if (in->events > 1 || !s->charger_left || in->now - s->charger_left > 200)
+			s->charger_came = in->now;
+		s->charger_left = 0;
+	}
 	s->charging = in->charger;
-	if (in->blocked)
-		return "sleep, shutdown or unload";
 	if (!in->enabled)
 		return "switched off";
 	if (in->charger)
@@ -58,6 +74,8 @@ static inline const char *hv_forbidden(struct hv_state *s, const struct hv_in *i
 		return "charger settling";
 	if (in->battery <= HV_LOW || (!s->connected && in->battery < HV_LOW_LOOK))
 		return "battery low";
+	if (in->plug < 0)
+		return "HDMI not ready";
 	return 0;
 }
 

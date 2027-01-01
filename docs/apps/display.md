@@ -35,11 +35,12 @@ and pointer setup can proceed. Screens whose image and size stay the same keep t
 Found 2026-11-06 on a 1920×1200 monitor: the Display app listed nothing above about 1600 wide, Monitor only left the monitor at 1920×1200 with **no taskbar and a slow pointer**, and the input daemon's log showed an empty pointer layout (`[] -> x1.00`). The monitor's preferred mode was most likely beyond what the H700's HDMI accepts (1920×1200 at 60 Hz needs a slightly higher pixel clock than 1080p), so it was missing from the mode list; v0.3.8 still asked for it with `wlr-randr --preferred`, and the monitor ended up in a mode outside the list, which none of the code that reads the list could handle. Not reproduced on that monitor yet; the fixes below are made to hold whatever the exact cause.
 
 - **Default mode**: the monitor's preferred mode if it is listed; otherwise the largest listed mode, at the refresh rate closest to 60 Hz, among the modes with the screen's own shape (from its physical size in the EDID; a 16:10 screen gets 1680×1050, not a stretched 1600×1200). The default mode is set explicitly from the list (`--mode WxH@RHz`), never with `--preferred`.
-- **Check after every layout change** (`check()`) verifies that the monitor is on in a listed mode and has the requested transform. If the rotation fails, Handtop tries Normal once. If needed, it also tries the default mode or keeps the handheld screen on and shows a notification. Handtop positions the handheld and writes the pointer layout using the dimensions read back after the fallback.
+- **Check after every layout change** (`check()`) verifies the resolution, any requested refresh rate and the rotation. If the rotation fails, Handtop tries Normal once. It checks the fallback mode against its own size and rate. If the monitor cannot mirror the panel size, Handtop returns to the handheld screen and shows a notification.
+- **Monitor only** switches off the panel in the same request that sets the verified monitor mode. A failed request or missing monitor brings the panel back on. Layout changes run one at a time through the final check and pointer update so an older change cannot overwrite a newer one.
 - **Pointer layout**: retried for up to 3 s when no output is on with a known mode, and never written empty; the input daemon also ignores an empty layout and keeps its speed (`daemon.py`, tests in `test_daemon.py`).
 - **Notifications** (`makoctl reload` after each layout change): mako 1.10 keeps a toast on the screen it opened on. When that screen went away (the resolution "Keep" toast opens while only the handheld is on, then the picker closes and the handheld goes off), the toast stayed frozen on the monitor at the handheld's top-right corner (x = 632, so it looked like the left side), long after it expired, and new notifications never showed. Reproduced 2026-11-06 on the Hansung; `makoctl reload` cleared it and new toasts showed top-right on the monitor.
 - **One toast after the picker closes** shows the applied layout and mode when you chose a layout or kept a setting. A rotated monitor also shows the applied angle, for example “Extend · 1920x1080 @ 60 Hz · rotated 90°”. The toast waits 2.5 s for HDMI to sync and stays visible for 5 s.
-- **Log** entries in `~/.local/state/session/display.log` include each layout change, whether the picker is open and each output's state, current mode, transform and mode list summary. Test and fallback read-backs are logged too. The log is kept across sessions and trimmed past 256 KB.
+- **Log** entries in `~/.local/state/session/display.log` include each layout change, whether the picker is open and each output's state, current mode, transform and mode list summary. Test and fallback read-backs are logged too. Only standard connector names appear in the log. Other output names are shown as `other`. The log is kept across sessions and trimmed past 256 KB.
 - **A display that drops with the power** (the charger pulled or plugged in, or the handheld waking up) comes back without the picker and without a toast. See below.
 - **Monitor unplugged**: a toast says the picture is back on the handheld screen ([../services/device-notify.md](../services/device-notify.md#monitor-unplugged)).
 - **Taskbar**: Waybar runs under `rg35xxh-waybar`, which restarts it if it exits ([desktop.md](../desktop.md#shell-components-waybar--nwg-drawer--wlogout)).
@@ -50,13 +51,15 @@ Many TVs and some monitors only report themselves when the handheld feeds them 5
 
 - A display you plug in appears within about 3 seconds, most adapters and slow displays within 30.
 - In the first minute after the start, after waking up, after pulling the charger and after opening the Display app it appears at once.
-- Under 15 % battery Handtop stops looking for new displays. One that is on stays on.
+- At 6–14 % battery Handtop keeps an uninterrupted connection but stops looking for displays. If the picture disappears after sleep or a charger change, plug the charger back in. At 5 % Handtop switches off HDMI power from the battery and shuts down.
 - **Unplug the cable when you're done.** A TV in standby still counts as connected: the 5 V stays on and the handheld doesn't go to sleep by itself.
 - Tested on the RG35XX H. If a TV doesn't show up on battery on another model, connect the charger, and please send a report (Apps → Reporter).
 
 ## A display that can't be identified
 
-A display sends its name and resolutions through separate wires in the cable. When that fails, only basic modes up to 1024×768 are left, saved settings don't match and there is no HDMI sound. The Display app then says "Not identified: only basic resolutions work. Try another HDMI cable.", and once more in a notification when it closes after a plug-in.
+A display sends its name and resolutions through separate wires in the cable. If the name is missing, Display still offers the modes the monitor reports. It mentions basic resolutions only when the list stops at 1024×768 or below. Try another HDMI cable. Without a readable EDID, HDMI sound is unavailable.
+
+When the make and model are both missing or unknown, Display always opens the picker on connection. You can test and keep a mode and rotation for this use. Display leaves saved settings alone because another monitor can use the same connector.
 
 In every case seen since the HDMI port has its 5 V on battery it was the cable: another one identified the same monitor at once. The ID is read when the display is plugged in, so after changing the cable there is nothing else to do. Handtop doesn't try again by itself; if displays stay unidentified with a good cable, please send a report.
 
@@ -77,4 +80,6 @@ The times come from two files in `/run`, in seconds since boot with sleep includ
 
 Tested 2026-12-29 on an RG35XX H (DDR4) with a Samsung 4K TV that drops both ways: back in about a second after pulling the charger and after a sleep, with no picker; replugging opened the picker. On a Changhong 4K TV, which doesn't drop, nothing changes.
 
-**Lost while the picker is open.** The picker closes when its display goes away. If the display is back within 5 s and kanshi doesn't report it (its profile never changed) or did while the picker was still closing, the app handles it as a new connection. Before, the display was left at its own default mode with no layout, wallpaper or pointer speed.
+**Plugging in while Display is open.** The picker refreshes its modes for the connected display, keeps the picture on the handheld and tells Sound. A connection that arrives while the window closes is handled after it closes.
+
+**Unplugging while Display is open.** The picker closes. If the display returns within 5 s and kanshi misses it, Display handles the connection itself. If it stays away and kanshi missed the unplug, Display reapplies the handheld layout and tells Sound once. This gives kanshi a chance to see the handheld layout before the next plug.

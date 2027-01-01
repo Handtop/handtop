@@ -34,11 +34,11 @@ Since 2026-10-26 blueman's applet and tray no longer run all the time (they took
 - **No tray menu.** blueman's right-click menu (quick connect to recent devices, turn Bluetooth
   off, send files) is gone; the same things are in Bluetooth Manager (tap the icon). Already paired
   devices still reconnect by themselves (that is BlueZ / the device, not the applet).
-- **Trusting what you pair is Handtop's job.** Bluetooth Manager doesn't mark a device it pairs as
-  trusted. While its window is closed nobody can be asked, so BlueZ refused the sound of headphones
-  that connected by themselves: "connected", but silent and missing in Sound. `rg35xxh-bluetooth
-  --watch` trusts a device when you pair it, and once the ones paired before. Take it back with
-  **Trust** in Bluetooth Manager. Not during an External Controller mode, whose service decides.
+- **Headphones and speakers** need trust to play sound when they reconnect by themselves
+  with Bluetooth Manager closed. Handtop grants it when you pair them in Bluetooth Manager,
+  and once to headphones and speakers you paired before v0.6.6 (not to blocked ones). Other devices
+  keep their trust settings. You can take trust back in Bluetooth Manager.
+  External Controller handles its own pairings.
 - **No connection pop-ups** ("connected to …") from blueman's applet while the window is closed.
 - **No receiving files over Bluetooth (OBEX)** while the window is closed (blueman's transfer
   service lives in the applet). Rarely used on a handheld.
@@ -48,7 +48,7 @@ Since 2026-10-26 blueman's applet and tray no longer run all the time (they took
   (`~/.local/state/rg35xxh-bluetooth-power`) and switches them off again at log-in, or when a USB
   adapter is plugged in, so they are briefly on. One counts as switched off when it stays off for
   4 seconds and Bluetooth hasn't just restarted, because every adapter is off for a moment then.
-  External Controller modes don't count.
+  External Controller modes don't count. Handtop checks the saved choices again when a mode ends.
 - **It also names the adapters** after the handheld's model ("RG40XX V", from its profile), and a
   USB one "RG40XX V (USB)": that is what phones, PCs and Bluetooth Manager show. Only instead of the
   host name, never of a name you gave. The host name stays `rg35xxh` on every model.
@@ -74,7 +74,7 @@ Not covered: AirPods don't report a bud taken out this way, and Moonlight has no
 
 ## Headphones after a sleep
 
-A sleep switches the Bluetooth adapters off and on, and headphones on your ears don't come back by themselves after that; AirPods do only when they come out of their case. So the headphones and speakers connected before the sleep are connected again: `system-sleep/handtop-resumed` has `handtop-bluetooth-wake` note them, and after waking starts `handtop-bluetooth-wake.service`, which waits for their adapter and tries twice. It does nothing for other devices (keyboards and controllers connect when you press a key) or while an External Controller mode is on. If you used the headphones with your phone meanwhile, they connect to the handheld as well.
+A sleep switches the Bluetooth adapters off and on, and headphones on your ears don't come back by themselves after that; AirPods do only when they come out of their case. So the headphones and speakers connected before the sleep are connected again: `system-sleep/handtop-resumed` has `handtop-bluetooth-wake` note them, and after waking starts `handtop-bluetooth-wake.service`, which waits for their adapter and tries up to twice. It skips forgotten or blocked devices, stops retrying a cancelled connection and uses only the latest sleep’s list. It does nothing for other devices (keyboards and controllers connect when you press a key) or while an External Controller mode is on. If you used the headphones with your phone meanwhile, they connect to the handheld as well.
 
 ## Bluetooth headset microphones
 
@@ -97,6 +97,8 @@ Beeps after going back to music mode were heard four times out of four in the QC
 ## Session start and log out
 
 Auto-login on tty1 starts labwc (`/etc/profile.d/zz-rg35xxh-session.sh`); **Log out** ends labwc, getty logs in again and a fresh session starts. labwc runs `/etc/xdg/labwc/autostart` in its own process group. Wayland clients (Waybar, applets, …) end with labwc, but the helpers that are not (input daemon loop, battery icon animation, Tailscale tray) would outlive it: so each autostart first stops the previous session's process group (its id is kept in `$XDG_RUNTIME_DIR/rg35xxh-autostart.pgid`; `SIGTERM`, then it **waits until the group is gone**, up to 5 s, then `SIGKILL`) and only then starts the new helpers, and resets the failed-start counter that `zz-rg35xxh-session.sh` uses (3 failed starts in a row leave a shell on tty1). It also leaves Screen off if the previous session ended in it ([apps/power-menu.md](apps/power-menu.md)). Found 2026-10-26: after a log-out the taskbar showed two Tailscale icons and two input daemons were running. The first fix stopped the old group without waiting, and the next log-out froze the whole handheld: the old input daemon died while the new one was taking over the gamepad and vibration motor. The wait, and the input daemon's clean exit and single-instance lock, are what prevent this; see [services/input-daemon.md](services/input-daemon.md#stopping-restarting-one-instance) before changing either. As labwc exits, `/etc/xdg/labwc/shutdown` stops Debian's `thunar.service` (Thunar's D-Bus daemon), which would otherwise fail when the display goes away.
+
+If labwc exits during a handover, the next autostart waits up to 10 s for the lock on `$XDG_RUNTIME_DIR/rg35xxh-autostart.lock`. Each script checks that its own labwc is still running before stopping the old group and again before recording its own. This keeps a late script from stopping a newer session or starting a second set of watchers. If the lock times out or the old group stays alive for another second after `SIGKILL`, getty retries under the same failed-start limit.
 
 ## Home folders and samples
 

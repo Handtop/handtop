@@ -23,6 +23,7 @@ Battery saver: a switch above the cards (off by default), remembered in
 redraws, and the handheld's display off 30 s after connecting (Vol+/- or Power shows it again).
 """
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -186,7 +187,7 @@ def choose():
     import gi
     gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk, Pango
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
     icons = ICONS                     # the current theme's icons (rg35xxh-theme renders them)
     sys.path.insert(0, "/usr/local/lib/rg35xxh-theme")
@@ -351,11 +352,14 @@ def choose():
     def show_adapters():
         """Follows USB adapters plugged in or pulled out while the window is open."""
         found = handtop_bluetooth.adapters()
-        if found != shown["found"]:
-            shown.update(found=found, look=6)
+        instances = {h: handtop_bluetooth.instance(h) for h in found}
+        if instances != shown["found"]:
+            shown.update(found=instances, look=6)
         if shown["look"]:                            # BlueZ knows and names a new one a little later
             shown["look"] -= 1
             entries = handtop_bluetooth.describe(found)
+            if len(entries) < len(found) and not shown["look"]:
+                shown["found"] = None                # still waiting for a USB address
             if entries != shown["list"]:
                 shown["list"] = None                 # the changes below aren't your choice
                 pick.remove_all()
@@ -363,8 +367,9 @@ def choose():
                     pick.append(choice, label)
                 if not entries:
                     pick.append("", "None found")
-                now = handtop_bluetooth.pick(wanted_adapter(), found)[1]
-                pick.set_active(next((i for i, e in enumerate(entries) if e[1] == now), 0))
+                want = wanted_adapter()
+                pick.set_active(next((i for i, (choice, h, _) in enumerate(entries)
+                                      if want in (choice, found[h])), 0))
                 pick.set_sensitive(len(entries) > 1)
                 shown["list"] = entries
         return True
@@ -373,6 +378,19 @@ def choose():
         if shown["list"] and pick.get_active_id():
             set_setting("adapter", pick.get_active_id())
     pick.connect("changed", on_adapter)
+
+    # BlueZ can learn an address long after sysfs, or reuse the same number on a restart.
+    def adapter_changed(_bus, _sender, _path, _iface, _signal, args, *_):
+        if re.fullmatch(r"/org/bluez/hci[0-9]+", args.get_child_value(0).get_string()):
+            shown["look"] = 6
+
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        sub = bus.signal_subscribe("org.bluez", "org.freedesktop.DBus.ObjectManager", None, "/", None,
+                                   Gio.DBusSignalFlags.NONE, adapter_changed)
+        win.connect("destroy", lambda _w: bus.signal_unsubscribe(sub))
+    except GLib.Error:
+        pass
     show_adapters()
     timer = GLib.timeout_add_seconds(1, show_adapters)
     win.connect("destroy", lambda _w: GLib.source_remove(timer))

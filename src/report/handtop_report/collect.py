@@ -54,7 +54,7 @@ _LOGS = (
     ("session/waybar.log", "session", False, True),
     ("session/inputd.log", "handtop", True, True),
     ("session/kanshi.log", "handtop", False, True),
-    # Written by Handtop's own scripts: modes, percentages and what was done, no names.
+    # Handtop's own scripts. Older display logs can include virtual output names.
     ("session/display.log", "handtop", True, False),
     ("session/autosleep.log", "handtop", True, False),
     ("session/lowbattery.log", "handtop", True, False),
@@ -277,7 +277,7 @@ def _journal(source, boot=0):
                           & _HANDTOP_DIAGNOSTIC)
             if identifier in (None, "systemd"):
                 group = row.get("UNIT") or row.get("_SYSTEMD_UNIT") or identifier
-        safe = redact_line(row.get("MESSAGE"), strict=strict)
+        safe = redact_line(row.get("MESSAGE"), strict=strict, unit=row.get("UNIT"))
         if safe is not None and _NOISE.match(safe):
             continue
         if group == "sound" and safe is not None:
@@ -330,7 +330,8 @@ def _file_events(name, source, appended, strict, boot_time, previous=None):
             return
         with _open_bytes(path) as file:
             meta = os.fstat(file.fileno())
-            if not stat.S_ISREG(meta.st_mode) or (not rotated and meta.st_mtime < boot_time):
+            # An appended log can end at the last shutdown. Its dated lines decide which boot.
+            if not stat.S_ISREG(meta.st_mode) or (not rotated and not appended and meta.st_mtime < boot_time):
                 return
             offset = max(0, meta.st_size - _TAIL_BYTES)
             file.seek(offset)

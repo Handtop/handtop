@@ -365,14 +365,21 @@ class App:
         """While this busy page is up, show what the worker does. text: worker.progress() -> (line, fraction
         for the bar or None)."""
         started, label, bar, shown = time.monotonic(), self.busy_label, self.busy_bar, 0
+        previous = None
 
         def tick():
-            nonlocal shown
+            nonlocal shown, previous
             if self.stack.get_visible_child_name() != "busy" or self.busy_label is not label:
                 return False
-            line, fraction = text(W.progress(started))
+            progress = W.progress(started)
+            line, fraction = text(progress)
             label.set_text(line)
             if bar is not None:
+                # A tick can miss every step between the two transfers.
+                step = progress and progress[0]
+                if previous != step:
+                    shown = 0
+                previous = step
                 shown = 0 if fraction is None else max(shown, fraction)     # apt's estimate can go back
                 bar.set_opacity(0 if fraction is None else 1)
                 bar.set_fraction(shown)
@@ -600,7 +607,8 @@ class App:
         def text(progress):
             nonlocal fetched
             fetched = fetched or (progress is not None and progress[0] == "fetch")
-            return M.download_text(progress, W.downloaded_mb(), total, fetched)
+            got = W.downloaded_mb() if progress == ("fetch", None) else 0
+            return M.download_text(progress, got, total, fetched)
         self._show_busy(text(None)[0], progress=True)
         self._follow_worker(text)
 

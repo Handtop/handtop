@@ -1,5 +1,13 @@
 #!/bin/sh
-# Leave "Screen off".
-sudo -n /usr/local/sbin/rg35xxh-lowpower off
-wlopm --on '*'
-exec rm -f "${XDG_RUNTIME_DIR:-/tmp}/rg35xxh-screen-off"
+# Leave "Screen off". A failed wake must still accept another button press.
+R="${XDG_RUNTIME_DIR:-/tmp}"
+exec 8>>"$R/rg35xxh-screen.lock"
+flock -w 6 8 || exit 1
+rc=0
+timeout -k 1 6 sudo -n /usr/local/sbin/rg35xxh-lowpower off || rc=$?
+timeout -k 1 2 wlopm --on '*' || exit 1
+# Status 3 means the panel is back. Don't swallow every button over a peripheral failure.
+if [ "$rc" = 0 ] || [ "$rc" = 3 ] || [ ! -e /run/rg35xxh-lowpower ]; then
+  rm -f "$R/rg35xxh-screen-off"
+fi
+exit "$rc"

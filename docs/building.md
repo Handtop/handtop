@@ -6,7 +6,7 @@
 - About 20 GB free for a single image, plus space for the raw and compressed copies of additional images. Internet access (HTTPS to deb.debian.org, security.debian.org,
   dl.cloudsmith.io, pkgs.tailscale.com, github.com, go.dev, cdn.kernel.org, developer.arm.com, and Handtop's archive at junsulee119.github.io for FFmpeg's packages).
 - On x86_64 the arm64 root filesystem is built under qemu-user emulation; an arm64 host is faster.
-- The kernel-module steps (`06b`–`06i`) use Arm's GCC 15 release built for the host: x86_64 or arm64 (SHA-256 checked). Only an x86_64 host has run the full build. The arm64 compiler was checked on the x86_64 server under qemu-user (2026-11-02): same version string (`15.2.1 20251203`, Build arm-15.86), byte-identical object code for a test file, and the Cedrus module built with it has the same vermagic and the same 110 symbol versions as the x86_64 build. The symbol-version and vermagic checks in `06b` still stop the build if a module would not match ROCKNIX's kernel.
+- The kernel-module steps (`06b`–`06i`) use Arm's GCC 15 release built for the host: x86_64 or arm64 (SHA-256 checked). Only an x86_64 host has run the full build. The arm64 compiler was checked on the x86_64 server under qemu-user (2026-11-02): same version string (`15.2.1 20251203`, Build arm-15.86), byte-identical object code for a test file, and the Cedrus module built with it has the same vermagic and the same 110 symbol versions as the x86_64 build. The module steps check vermagic and shared symbol versions. After installation, `09b` checks each versioned import against the shipped kernel and the dependencies in `modules.dep`.
 - Go for nwg-drawer: `00-host-deps.sh` downloads the Go release pinned in `build/config.sh` (SHA-256 checked) into `work/tools/go`, on x86_64 and arm64 hosts, and replaces it there when `GO_VERSION` changes. To use your own Go ≥ 1.25 instead, set `GO_TOOLCHAIN`.
 - Windows cannot build the image (no Linux filesystems or ARM package scripts).
 
@@ -34,7 +34,7 @@ sudo bash build/10-image.sh         # build all images for the platform in work/
 | `06-hardware.sh` / `06b-cedrus.sh` | ROCKNIX modules/firmware, H700 quirks; builds the video decoder modules (see `video-decode.md`) |
 | `06c-ffs-xinput.sh` / `06d-joypad.sh` / `06e-uhid.sh` / `06f-hdmi-audio.sh` / `06g-rfcomm.sh` / `06h-hdmi-5v.sh` / `06i-usb-bluetooth.sh` | The wired controller gadget, the patched joypad driver, `uhid`, the HDMI sound driver, `rfcomm`, the HDMI port's 5 V, and the driver and firmware of USB Bluetooth adapters ([kernel.md](kernel.md)) |
 | `07-desktop.sh` | Auto-login session and desktop configuration |
-| `07b`–`07j` | The OSD and snow (C), the boot screen, the theme system, the media apps, the Update app, the profile reader, the Reporter, Date & time, Doom (each runs its component's tests first) |
+| `07b`–`07k` | The OSD and snow (C), the boot screen, the theme system, the media apps, the Update app, the profile reader, the Reporter, Date & time, Doom, Sound (each runs its component's tests first) |
 | `08-input.sh` / `09-services.sh` | Input daemon, system services |
 | `09b-packages.sh` | Handtop's own files become its eight packages (`build/pkg/`; full list in [services/update-internals.md](services/update-internals.md#packages-archive-and-releases)): `handtop-core`, `handtop-desktop`, `handtop-video` (VA driver), `handtop-profiles`, `handtop-keyring`, the kernel modules `handtop-modules-h700-<kernel>`, and the metapackages `handtop-platform-h700` and `handtop`. The version is `RELEASE_VERSION` when HEAD carries the tag `v$RELEASE_VERSION`, otherwise `RELEASE_VERSION+<date>.g<hash>`; `HANDTOP_RELEASE=1` makes a missing tag an error. The packages are installed back into the rootfs unchanged so dpkg owns them; packages kept in `work/pkg/` for the apt repository ([apt-repository.md](apt-repository.md)) |
 | `10-image.sh` | Build `root.ext4` once, then copy it and write the model and RAM identity for each selected image. Build a boot partition from each model’s profile, assemble the images and compress and checksum them |
@@ -48,6 +48,12 @@ Step `04` installs `build-essential` from `desktop.list`, which also makes it a 
 because it provides the C headers and startup files needed for the on-device toolchain. Step `09b`
 checks that `build-essential` is installed and survives autoremove, then compiles and runs a C and a
 C++ program inside the finished arm64 rootfs.
+
+Step `06i` downloads the exact Debian `firmware-realtek` version in `build/06i-usb-bluetooth.sh`
+and keeps the verified package in `work/download/`. Keep a copy with the release inputs.
+If the mirror drops the version, restore that file to the same directory before running `06i`.
+The build checks the SHA-256 and version on every use. Update both pins together after
+checking the firmware list and redistribution terms.
 
 ## Selecting images
 

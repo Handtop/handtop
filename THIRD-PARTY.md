@@ -14,18 +14,28 @@ Taken unmodified from the official image
 | Linux kernel 7.2.0 (`KERNEL`), kernel modules, device trees | GPL-2.0 | ROCKNIX `20261001` tag: `projects/ROCKNIX/packages/linux` (linux 7.2 + patches), `projects/ROCKNIX/devices/H700/` |
 | U-Boot (SPL + U-Boot) | GPL-2.0+ | ROCKNIX `20261001` tag, U-Boot package and H700 device files |
 | Firmware blobs (Wi-Fi/Bluetooth, etc.) | Various redistributable vendor licenses | ROCKNIX `20261001` tag / linux-firmware |
-| Firmware of USB Bluetooth adapters (`/usr/lib/firmware/<kernel>/`) | Realtek's redistributable licence; text in `licenses/` there | Debian `firmware-realtek`, by `build/06i-usb-bluetooth.sh` |
 
 `build/01-fetch-rocknix.sh` downloads that exact image (SHA-256 checked) and
 `build/02-extract-rocknix.sh` extracts these parts.
 
-## Built by this project from GPL sources
+## USB Bluetooth firmware
+
+`build/06i-usb-bluetooth.sh` takes the Realtek adapter firmware from Debian's
+`firmware-realtek 20261124-1~bpo13+1`. The modules package includes the redistribution
+terms at `/usr/lib/firmware/<kernel>/licenses/firmware-realtek.gz`.
+
+## Built by this project
 
 | Component | License | Source |
 |---|---|---|
 | `sunxi-cedrus.ko` (video decoder module) | GPL-2.0 | linux 7.2 (kernel.org) + ROCKNIX `20261001` kernel patches + `build/kernel/0001-cedrus-add-h616-variant.patch` (Chen-Yu Tsai, upstream "arm64: allwinner: h616: Support Video Engine" v3) + `build/kernel/0002-cedrus-64-byte-stride.patch` (this project) + the cedrus patches in `build/kernel/libreelec/` (Jernej Skrabec, from LibreELEC.tv master `f59641e`, 2026-11-01, `0438` added 2026-11-05 and rebased, plus one of this project's), built by `build/06b-cedrus.sh` |
 | `v4l2-vp9.ko` (VP9 probability-adaptation helpers) | GPL-2.0 | linux 7.2 (kernel.org), with `CONFIG_V4L2_VP9` selected by `build/kernel/libreelec/0421-...`, built by `build/06b-cedrus.sh` |
-| Driver of USB Bluetooth adapters (`extra/usb-bluetooth/`, unchanged) | GPL-2.0-or-later, `btmtk.ko` ISC | linux 7.2 (kernel.org), built by `build/06i-usb-bluetooth.sh` |
+| `btusb.ko`, `btintel.ko`, `btbcm.ko` | GPL-2.0-or-later | Linux 7.2 with ROCKNIX `20261001` patches, including [0005 for RTL8733BU](https://github.com/ROCKNIX/distribution/blob/20261001/projects/ROCKNIX/packages/linux/patches/mainline/0005-Bluetooth-btrtl-Add-the-support-for-RTL8733BU.patch) in `btusb` and the stock `btrtl` |
+| `btmtk.ko` | [ISC](build/kernel/usb-bluetooth/btmtk-ISC) | Linux 7.2, `drivers/bluetooth/btmtk.c` and `btmtk.h`. The modules package includes `/usr/lib/firmware/<kernel>/licenses/btmtk-ISC` |
+| `rfcomm.ko` | GPL-2.0 | Linux 7.2, `net/bluetooth/rfcomm/core.c` and `sock.c`, built by `06g` |
+| `rocknix-singleadc-joypad.ko` | GPL-2.0-or-later | [ROCKNIX rocknix-joypad at d02ed13](https://github.com/ROCKNIX/rocknix-joypad/tree/d02ed13aae08113f6f9e0e9d699cb29bb3450fa2) with the rumble and stick travel patches in `build/kernel/rocknix-joypad/` |
+| `snd_soc_sunxi_ahub_dam.ko`, `snd_soc_sunxi_ahub.ko`, `snd_soc_sunxi_machine.ko` | GPL-2.0-or-later | Allwinner via [MiniMyth2 at e2af88f](build/kernel/hdmi-audio/README.md), patch 2411 with Handtop's rate and playback changes |
+| `handtop-hdmi-5v.ko` | GPL-2.0-only | Handtop's own module in `build/kernel/hdmi-5v/` |
 | Video-engine device-tree overlay | GPL-2.0 / MIT (as upstream sunxi DTs) | `build/dts/rg35xxh-video-engine.dtso`, based on patch 7/7 of the same series |
 | nwg-drawer v0.7.5 | MIT | https://github.com/nwg-piotr/nwg-drawer, built by `build/04b-nwg-drawer.sh` |
 | BlueZ 5.88, only its `mpris-proxy` (unchanged) | GPL-2.0-or-later | https://github.com/bluez/bluez, built by `build/04f-mpris-proxy.sh` |

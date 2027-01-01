@@ -62,10 +62,22 @@ buzz3() {
 }
 # The lights around the sticks turn red while the battery is low, if chosen in Controls.
 LIGHTS=""
+LIGHTS_PID=""
 lights() {
-  [ "$LIGHTS" = "$1" ] && return
+  # Never wait for lighting on the warning or shutdown path. Reap only a finished
+  # job on the next poll, and retry the current level if delivery failed.
+  if [ -n "$LIGHTS_PID" ]; then
+    kill -0 "$LIGHTS_PID" 2>/dev/null && return 0
+    if ! wait "$LIGHTS_PID"; then
+      log "stick lights: $LIGHTS failed"
+      LIGHTS=""
+    fi
+    LIGHTS_PID=""
+  fi
+  [ "$LIGHTS" = "$1" ] && return 0
   LIGHTS=$1
-  sudo -n /usr/local/sbin/handtop-stick-lights "$1" || log "stick lights: $1 failed"
+  timeout -k 1 6 sudo -n /usr/local/sbin/handtop-stick-lights "$1" </dev/null &
+  LIGHTS_PID=$!
 }
 charging() { [ "$(cat "$USB/online" 2>/dev/null)" = 1 ]; }
 

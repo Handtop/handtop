@@ -27,6 +27,9 @@ def mod(tmp_path, monkeypatch):
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("bt_wake", loader))
     loader.exec_module(mod)
     mod.SAVED, mod.CONTROLLER = str(tmp_path / "saved"), str(tmp_path / "controller")
+    sockets = tmp_path / "unix"
+    sockets.write_text("0000: 00000002 00000000 00010000 0005 01 323 " + mod.CONTROLLER + "\n")
+    mod.UNIX_SOCKETS = str(sockets)
     clock = [0.0]
     monkeypatch.setattr(mod, "time", types.SimpleNamespace(
         monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
@@ -96,3 +99,55 @@ def test_not_during_a_controller_mode(mod, monkeypatch):
     Path(mod.CONTROLLER).touch()
     mod.wake()
     assert mod.calls == []
+
+
+@pytest.mark.parametrize("change", [{"Paired": False}, {"Blocked": True}, {"Icon": "phone"}])
+def test_rechecks_before_retry(mod, monkeypatch, change):
+    state(mod, monkeypatch, (0, BEFORE))
+    mod.save()
+    ready = bluez({"hci1": (CHIP, True)}, ("hci1", BUDS, "audio-headphones", False))
+    changed = json.loads(json.dumps(ready))
+    list(changed.values())[-1][mod.DEVICE].update(change)
+    state(mod, monkeypatch, (0, ready), (2, changed))
+    mod.answers[:] = [1]
+    mod.wake()
+    assert len(mod.calls) == 1
+
+
+@pytest.mark.parametrize("stop", ["controller", "sleep", "cancel"])
+def test_superseded_wake(mod, monkeypatch, stop):
+    state(mod, monkeypatch, (0, BEFORE))
+    mod.save()
+    ready = bluez({"hci1": (CHIP, True)}, ("hci1", BUDS, "audio-headphones", False))
+
+    def objects():
+        if stop == "controller":
+            Path(mod.CONTROLLER).touch()
+        return ready
+
+    def connect(cmd, **_):
+        mod.calls.append(cmd)
+        if stop == "sleep":
+            state(mod, monkeypatch, (0, BEFORE))
+            mod.save()
+            state(mod, monkeypatch, (0, ready))
+        return types.SimpleNamespace(returncode=1, stderr="Operation canceled" if stop == "cancel" else "Timeout")
+
+    monkeypatch.setattr(mod.handtop_bluetooth, "objects", objects)
+    monkeypatch.setattr(mod.subprocess, "run", connect)
+    mod.wake()
+    assert len(mod.calls) == (0 if stop == "controller" else 1)
+    if stop == "sleep":
+        assert json.loads(Path(mod.SAVED).read_text()) == [[CHIP, BUDS]]
+
+
+def test_stale_socket_after_a_crash(mod, monkeypatch, tmp_path):
+    state(mod, monkeypatch, (0, BEFORE))
+    mod.save()
+    state(mod, monkeypatch, (0, bluez({"hci1": (CHIP, True)}, ("hci1", BUDS, "audio-headphones", False))))
+    Path(mod.CONTROLLER).touch()
+    sockets = tmp_path / "unix"
+    sockets.write_text("Num RefCount Protocol Flags Type St Inode Path\n")
+    monkeypatch.setattr(mod, "UNIX_SOCKETS", str(sockets), raising=False)
+    mod.wake()
+    assert len(mod.calls) == 1

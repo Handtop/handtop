@@ -116,6 +116,23 @@ def handheld_image(painter):
     return surface
 
 
+@pytest.mark.parametrize("model,axis,start,end,changed", [
+    ("rg35xx-h", "lx", 0.42, 0.43, True),     # one pixel after rounding to a report byte
+    ("rg40xx-v", "ly", 0.10, 0.20, True),     # the smaller cap travels four pixels
+    ("rgcubexx", "ry", -0.09, -0.10, True),   # only the edge lights up
+    ("rg40xx-v", "lx", 0.24, 0.26, False),    # same position and edge
+    ("rg35xx-sp", "lx", 0.0, 1.0, False),     # no sticks to draw
+])
+def test_button_test_redraw_matches_stick_pixels(model, axis, start, end, changed):
+    profile = profile_for(model)
+    hh = buttons.Handheld(art.DARK, profile.get("input.sticks"), profile.get("input.l3_r3"), model)
+    hh.set_test({axis: start})
+    before = bytes(handheld_image(hh).get_data())
+    redraw = hh.set_test({axis: end})
+    assert (bytes(handheld_image(hh).get_data()) != before) == changed
+    assert redraw == changed
+
+
 @pytest.mark.parametrize("model", ["rg35xx-sp", "rg40xx-v", "rgcubexx"])
 def test_small_buttons_match_their_hit_areas_and_status_bits(model):
     profile = profile_for(model)

@@ -1,0 +1,233 @@
+ASoC: sunxi: borrow AHUB registers and clocks only from a bound DAM
+
+A module can load even if the platform probe failed. Link the consumer
+to the bound supplier before copying its managed resources. Balance the
+clock references on failed probes and leave borrowed OF nodes alone.
+
+--- a/snd_sunxi_ahub.c
++++ b/snd_sunxi_ahub.c
+@@ -1339,17 +1339,7 @@
+ 	regulator_info = &ahub_info->regulator_info;
+ 
+-	ret = snd_soc_sunxi_ahub_mem_get(mem_info);
+-	if (ret) {
+-		SND_LOG_ERR(HLOG, "remap get failed\n");
+-		ret = -EINVAL;
+-		goto err_snd_soc_sunxi_ahub_mem_get;
+-	}
+-
+-	ret = snd_soc_sunxi_ahub_clk_get(clk_info);
+-	if (ret) {
+-		SND_LOG_ERR(HLOG, "clk get failed\n");
+-		ret = -EINVAL;
+-		goto err_snd_soc_sunxi_ahub_clk_get;
+-	}
++	ret = snd_soc_sunxi_ahub_get(&pdev->dev, mem_info, clk_info);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret, "audio hub unavailable\n");
+ 
+ 	ret = snd_soc_sunxi_ahub_dts_params_init(pdev, np, dts_info);
+@@ -1402,9 +1392,6 @@
+ err_snd_soc_sunxi_ahub_dts_params_init:
+ err_snd_soc_sunxi_ahub_pin_init:
+-err_snd_soc_sunxi_ahub_clk_get:
+-err_snd_soc_sunxi_ahub_mem_get:
+ 	devm_kfree(&pdev->dev, ahub_info);
+ err_devm_malloc_sunxi_daudio:
+-	of_node_put(np);
+ 	return ret;
+ }
+--- a/snd_sunxi_ahub_dam.c
++++ b/snd_sunxi_ahub_dam.c
+@@ -225,48 +225,38 @@
+  * for kernel source
+  ******************************************************************************/
+-int snd_soc_sunxi_ahub_mem_get(struct sunxi_ahub_mem_info *mem_info)
+-{
+-	SND_LOG_DEBUG(HLOG, "\n");
+-
+-	if (IS_ERR_OR_NULL(g_mem_info.regmap)) {
+-		SND_LOG_ERR(HLOG, "regmap is invalid\n");
+-		return -EINVAL;
+-	}
+-	if (IS_ERR_OR_NULL(g_mem_info.res)) {
+-		SND_LOG_ERR(HLOG, "res is invalid\n");
+-		return -EINVAL;
+-	}
+-
+-	mem_info->regmap = g_mem_info.regmap;
+-	mem_info->res = g_mem_info.res;
+-
+-	return 0;
+-}
+-EXPORT_SYMBOL_GPL(snd_soc_sunxi_ahub_mem_get);
+-
+-int snd_soc_sunxi_ahub_clk_get(struct sunxi_ahub_clk_info *clk_info)
+-{
+-	SND_LOG_DEBUG(HLOG, "\n");
+-
+-	if (IS_ERR_OR_NULL(g_clk_info.clk_pll)) {
+-		SND_LOG_ERR(HLOG, "clk_pll is invalid\n");
+-		return -EINVAL;
+-	}
+-	//if (IS_ERR_OR_NULL(g_clk_info.clk_pllx4)) {
+-	//	SND_LOG_ERR(HLOG, "clk_pllx4 is invalid\n");
+-	//	return -EINVAL;
+-	//}
+-	if (IS_ERR_OR_NULL(g_clk_info.clk_module)) {
+-		SND_LOG_ERR(HLOG, "clk_module is invalid\n");
+-		return -EINVAL;
+-	}
+-
+-	clk_info->clk_pll = g_clk_info.clk_pll;
+-	//clk_info->clk_pllx4 = g_clk_info.clk_pllx4;
+-	clk_info->clk_module = g_clk_info.clk_module;
+-
+-	return 0;
+-}
+-EXPORT_SYMBOL_GPL(snd_soc_sunxi_ahub_clk_get);
++static struct platform_driver sunxi_ahub_dam_driver;
++
++int snd_soc_sunxi_ahub_get(struct device *consumer,
++			   struct sunxi_ahub_mem_info *mem_info,
++			   struct sunxi_ahub_clk_info *clk_info)
++{
++	struct device_driver *drv = &sunxi_ahub_dam_driver.driver;
++	struct device *dam;
++	int ret = -EPROBE_DEFER;
++
++	/* Only successfully probed devices are on the driver's list.
++	 * Serialize with unbind until the link protects both resources.
++	 */
++	dam = driver_find_device(drv, NULL, NULL, device_match_any);
++	if (!dam)
++		return ret;
++	device_lock(dam);
++	if (dam->driver == drv && device_is_bound(dam) &&
++	    dam->links.status == DL_DEV_DRIVER_BOUND) {
++		if (device_link_add(consumer, dam, DL_FLAG_AUTOREMOVE_CONSUMER)) {
++			mem_info->regmap = g_mem_info.regmap;
++			mem_info->res = g_mem_info.res;
++			clk_info->clk_pll = g_clk_info.clk_pll;
++			clk_info->clk_module = g_clk_info.clk_module;
++			ret = 0;
++		} else {
++			ret = -EINVAL;
++		}
++	}
++	device_unlock(dam);
++	put_device(dam);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(snd_soc_sunxi_ahub_get);
+ 
+ static int snd_soc_sunxi_ahub_mem_init(struct platform_device *pdev,
+@@ -337,5 +327,5 @@
+ 	if (IS_ERR_OR_NULL(clk_info->clk_rst)) {
+ 		SND_LOG_ERR(HLOG, "clk rst get failed\n");
+-		ret = -EBUSY;
++		ret = PTR_ERR_OR_ZERO(clk_info->clk_rst) ?: -ENODEV;
+ 		goto err_rst_clk;
+ 	}
+@@ -350,5 +340,5 @@
+ 	if (IS_ERR_OR_NULL(clk_info->clk_bus)) {
+ 		SND_LOG_ERR(HLOG, "clk bus get failed\n");
+-		ret = -EBUSY;
++		ret = PTR_ERR_OR_ZERO(clk_info->clk_bus) ?: -ENODEV;
+ 		goto err_bus_clk;
+ 	}
+@@ -356,5 +346,5 @@
+ 		SND_LOG_ERR(HLOG, "ahub clk bus enable failed\n");
+ 		ret = -EBUSY;
+-		goto err_bus_clk;
++		goto err_bus_clk_enable;
+ 	}
+ 
+@@ -363,5 +353,5 @@
+ 	if (IS_ERR_OR_NULL(clk_info->clk_module)) {
+ 		SND_LOG_ERR(HLOG, "clk module get failed\n");
+-		ret = -EBUSY;
++		ret = PTR_ERR_OR_ZERO(clk_info->clk_module) ?: -ENODEV;
+ 		goto err_module_clk;
+ 	}
+@@ -369,5 +359,5 @@
+ 	if (IS_ERR_OR_NULL(clk_info->clk_pll)) {
+ 		SND_LOG_ERR(HLOG, "clk pll get failed\n");
+-		ret = -EBUSY;
++		ret = PTR_ERR_OR_ZERO(clk_info->clk_pll) ?: -ENODEV;
+ 		goto err_pll_clk;
+ 	}
+@@ -413,9 +403,10 @@
+ //	clk_put(clk_info->clk_pllx4);
+ //err_pllx4_clk:
+-//	clk_put(clk_info->clk_pll);
++	clk_put(clk_info->clk_pll);
+ err_pll_clk:
+ 	clk_put(clk_info->clk_module);
+ err_module_clk:
+ 	clk_disable_unprepare(clk_info->clk_bus);
++err_bus_clk_enable:
+ 	clk_put(clk_info->clk_bus);
+ err_bus_clk:
+@@ -425,4 +416,15 @@
+ }
+ 
++static void sunxi_ahub_dam_clk_exit(struct sunxi_ahub_clk_info *clk_info)
++{
++	clk_disable_unprepare(clk_info->clk_module);
++	clk_put(clk_info->clk_module);
++	clk_disable_unprepare(clk_info->clk_pll);
++	clk_put(clk_info->clk_pll);
++	clk_disable_unprepare(clk_info->clk_bus);
++	clk_put(clk_info->clk_bus);
++	reset_control_assert(clk_info->clk_rst);
++}
++
+ static int sunxi_ahub_dam_dev_probe(struct platform_device *pdev)
+ {
+@@ -442,5 +444,4 @@
+ 	if (ret) {
+ 		SND_LOG_ERR(HLOG, "clk init failed\n");
+-		ret = -EINVAL;
+ 		goto err_snd_soc_sunxi_ahub_clk_init;
+ 	}
+@@ -451,5 +452,4 @@
+ 	if (ret) {
+ 		SND_LOG_ERR(HLOG, "component register failed\n");
+-		ret = -ENOMEM;
+ 		goto err_snd_soc_register_component;
+ 	}
+@@ -460,7 +460,7 @@
+ 
+ err_snd_soc_register_component:
++	sunxi_ahub_dam_clk_exit(&g_clk_info);
+ err_snd_soc_sunxi_ahub_clk_init:
+ err_snd_soc_sunxi_ahub_mem_init:
+-	of_node_put(np);
+ 	return ret;
+ }
+@@ -479,13 +479,5 @@
+ 				resource_size(mem_info->memregion));
+ 
+-	clk_disable_unprepare(clk_info->clk_module);
+-	clk_put(clk_info->clk_module);
+-	clk_disable_unprepare(clk_info->clk_pll);
+-	clk_put(clk_info->clk_pll);
+-	//clk_disable_unprepare(clk_info->clk_pllx4);
+-	//clk_put(clk_info->clk_pllx4);
+-	clk_disable_unprepare(clk_info->clk_bus);
+-	clk_put(clk_info->clk_bus);
+-	reset_control_assert(clk_info->clk_rst);
++	sunxi_ahub_dam_clk_exit(clk_info);
+ 
+ 	SND_LOG_DEBUG(HLOG, "unregister ahub_dam platform success\n");
+--- a/snd_sunxi_ahub_dam.h
++++ b/snd_sunxi_ahub_dam.h
+@@ -287,4 +287,5 @@
+ 
+-extern int snd_soc_sunxi_ahub_mem_get(struct sunxi_ahub_mem_info *mem_info);
+-extern int snd_soc_sunxi_ahub_clk_get(struct sunxi_ahub_clk_info *clk_info);
++int snd_soc_sunxi_ahub_get(struct device *consumer,
++			   struct sunxi_ahub_mem_info *mem_info,
++			   struct sunxi_ahub_clk_info *clk_info);
+ 

@@ -202,9 +202,74 @@ class RedactionTests(unittest.TestCase):
                      "HID record registered; 'Anna', C4:14:11:6A:58:63"):
             self.assertIsNone(redact.redact_line("rg35xxh-switchbt: " + line), line)
 
+    def test_display_name_can_include_words_from_a_retry_message(self):
+        reading = "cpu: min=300 cur=600 max=1200"
+        self.assertEqual(redact.redact_line(reading, strict=False), reading)
+        name = "Screen did not apply transform Private"
+        retry = "did not apply transform 90; trying normal"
+        head = "off cur=- transform=- modes=0 pref=-"
+        self.assertEqual(redact.redact_line(f"{name} {retry} | {name} {head}", strict=False),
+                         f"<output> {retry} | <output> {head}")
+        self.assertEqual(redact.redact_line(f"eDP-1 {retry} | DP-2 {head}", strict=False),
+                         f"eDP-1 {retry} | DP-2 {head}")
+        command = ("wlr-randr --output Private --off: Command '['wlr-randr', '--output', 'Private', '--off']' "
+                   "timed out after 5 seconds")
+        self.assertEqual(redact.redact_line(command, strict=False),
+                         "wlr-randr --output <output> --off: timed out after 5 seconds")
+
+    def test_only_the_assertion_is_exempt_from_quote_cleaning(self):
+        line = "object '거실 TV': assertion 'value != NULL' failed on 'my speaker'"
+        self.assertEqual(redact.redact_line(line, strict=False),
+                         "object '<text>': assertion 'value != NULL' failed on '<text>'")
+
+    def test_old_controller_logs_do_not_expose_unknown_arguments(self):
+        command = "rg35xxh-switchbt: subcommand 0x77"
+        for strict in (False, True):
+            self.assertEqual(redact.redact_line(command + " 01 58 6a 11 14 c4 00 08", strict), command)
+            self.assertEqual(redact.redact_line(command, strict), command)
+            for code in ("01", "11"):
+                self.assertIsNone(redact.redact_line(f"rg35xxh-switchbt: subcommand 0x{code} 01 02", strict))
+        known = "rg35xxh-switchbt: subcommand 0x03 30"
+        self.assertEqual(redact.redact_line(known), known)
+
+    def test_only_complete_secrets_are_replaced(self):
+        for value in ("'first middle last'", '"first \\"middle\\" last"', "single"):
+            suffix = " failed" if value != "single" else ""
+            cleaned, found = redact.private_text("password: " + value + suffix)
+            self.assertEqual(cleaned, "password: <password>" + suffix)
+            self.assertEqual(found, ["a password or key"])
+            self.assertEqual(redact.private_text(cleaned), (cleaned, []))
+        for kind in ("OPENSSH PRIVATE KEY", "PRIVATE KEY", "EC PRIVATE KEY"):
+            block = f"-----BEGIN {kind}-----\ndummy\nlast\n-----END {kind}-----"
+            self.assertEqual(redact.private_text(f"start {block}\n{block} end"),
+                             ("start <key>\n<key> end", ["a password or key"]))
+
+    def test_uncertain_secret_boundaries_keep_the_warning(self):
+        start = "-----BEGIN OPENSSH PRIVATE KEY-----\ndummy\nlast"
+        for text in ("passphrase: ghp_" + "a1" * 18 + " more words",
+                     start + "\n" + start + "\n-----END OPENSSH PRIVATE KEY-----",
+                     "dummy\n-----END PRIVATE KEY-----"):
+            with self.subTest(text=text):
+                cleaned, _ = redact.private_text(text)
+                self.assertIn("a password or key", redact.private_text(cleaned)[1])
+        for value in ("passphrase: first middle last", "password='first last", start,
+                      start + "\n-----END PRIVATE KEY-----"):
+            with self.subTest(value=value):
+                cleaned, found = redact.private_text(value + "\nmail test@example.org")
+                self.assertEqual(cleaned, value + "\nmail <email>")
+                self.assertIn("a password or key", found)
+                self.assertEqual(redact.private_text(cleaned), (cleaned, ["a password or key"]))
+
+    def test_ipv6_candidates_are_bounded(self):
+        # Reject an impossible candidate before trying to split it into fields.
+        self.assertIsNone(redact._IPV6.search(":" * 4096))
+        for value in ("2001:db8::1", "fe80::1%wlan0/64", "ffff:ffff:ffff:ffff:ffff:ffff:192.0.2.1"):
+            self.assertEqual(redact.private_text(value), ("<ip>", ["a network address"]))
+            self.assertEqual(redact.redact_line(value, strict=False), "<ip>")
+
     def test_private_text_in_what_people_type(self):
         for text, cleaned, found in (
-                ("My Wi-Fi password: hunter2 fails", "My Wi-Fi password: <password> fails", ["a password or key"]),
+                ("My Wi-Fi password: hunter2 fails", "My Wi-Fi password: hunter2 fails", ["a password or key"]),
                 ("token ghp_" + "a1" * 18, "token <key>", ["a password or key"]),
                 ("write to river@example.com, or +82 10-1234-5678", "write to <email>, or <phone>",
                  ["an e-mail address", "a phone number"]),

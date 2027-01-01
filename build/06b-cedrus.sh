@@ -6,7 +6,7 @@
 # API, videobuf2-dma-contig, v4l2-mem2mem); only the driver is not enabled. We rebuild the exact
 # ROCKNIX kernel tree (linux $LINUX_VERSION + ROCKNIX patches at tag $ROCKNIX_VERSION, ROCKNIX's
 # own .config extracted from KERNEL, GCC 15 like ROCKNIX) so the module's symbol versions match,
-# then check every symbol version against ROCKNIX's own modules before installing.
+# then check shared imports here. 09b checks all imports against the installed providers.
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 source "$(dirname "$0")/lib/chroot.sh"
@@ -104,18 +104,31 @@ cp "$K/rocknix.config" "$T/.config"
 make -C "$T" -s olddefconfig
 make -C "$T" -s -j"$(nproc)" vmlinux modules
 
-# 4. Every symbol version the module imports must match ROCKNIX's own modules.
+# 4. Compare the symbols that ROCKNIX modules import too.
 # cedrus now also needs the v4l2-vp9 helper module (VP9 probability adaptation),
 # which ROCKNIX does not ship, so it is built and installed with it.
 KO="$T/drivers/staging/media/sunxi/cedrus/sunxi-cedrus.ko"
 VKO="$T/drivers/media/v4l2-core/v4l2-vp9.ko"
-# shellcheck disable=SC2044  # module paths never contain spaces
-for m in $(find "$ROCKNIX_EX/modules/$KVER" -name '*.ko*'); do /sbin/modprobe --dump-modversions "$m" 2>/dev/null; done \
-  | sort -u -k2 > "$K/rocknix.versions"
-bad=$(/sbin/modprobe --dump-modversions "$KO" "$VKO" | awk 'NR==FNR{r[$2]=$1; next} ($2 in r) && r[$2]!=$1' "$K/rocknix.versions" -)
-[ -z "$bad" ] || die "symbol version mismatch against the ROCKNIX kernel:\n$bad"
-[ "$(/sbin/modinfo -F vermagic "$KO")" = "$(/sbin/modinfo -F vermagic "$(find "$ROCKNIX_EX/modules/$KVER" -name '*.ko*' | head -1)")" ] \
-  || die "vermagic mismatch"
+stock=$(find "$ROCKNIX_EX/modules/$KVER" -type f -name '*.ko*')
+[ -n "$stock" ] || die "no ROCKNIX modules"
+mapfile -t modules <<< "$stock"
+for m in "${modules[@]}"; do
+  versions=$(/sbin/modprobe --dump-modversions "$m")
+  [ -n "$versions" ] || die "$m has no symbol versions"
+  echo "$versions"
+done > "$K/rocknix.versions.tmp"
+sort -u -k2 -o "$K/rocknix.versions.tmp" "$K/rocknix.versions.tmp"
+mv "$K/rocknix.versions.tmp" "$K/rocknix.versions"
+# modprobe dumps only the first filename it is given.
+want=$(/sbin/modinfo -F vermagic "${modules[0]}")
+for m in "$KO" "$VKO"; do
+  versions=$(/sbin/modprobe --dump-modversions "$m")
+  [ -n "$versions" ] || die "$m has no symbol versions"
+  bad=$(awk 'NR==FNR{r[$2]=$1; next} ($2 in r) && r[$2]!=$1' "$K/rocknix.versions" - <<< "$versions")
+  [ -z "$bad" ] || die "$m: symbol version mismatch against the ROCKNIX kernel: $bad"
+  actual=$(/sbin/modinfo -F vermagic "$m")
+  [ -n "$want" ] && [ "$actual" = "$want" ] || die "vermagic mismatch: $m"
+done
 
 # 5. Install
 install -D -m644 "$KO" "$ROOTFS/usr/lib/modules/$KVER/extra/sunxi-cedrus.ko"

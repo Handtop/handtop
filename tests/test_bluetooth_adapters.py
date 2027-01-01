@@ -71,7 +71,9 @@ def test_the_list_has_the_numbers_of_the_bluetooth_names(monkeypatch):
     monkeypatch.setattr(hb, "objects", bluez(hci0=(DONGLE, "Couch"), hci2=(SECOND, "rg35xxh")))
     assert [x[2] for x in hb.describe(THREE)] == ["Built-in", "Couch", "USB dongle"]
     monkeypatch.setattr(hb, "objects", dict)
-    assert hb.describe({"hci0": "usb"}) == [("usb", "hci0", "USB dongle")]
+    assert hb.describe({"hci0": "usb"}) == []
+    monkeypatch.setattr(hb, "objects", bluez(hci0=(SECOND, "Desk"), hci2=("", "Couch")))
+    assert hb.describe(THREE) == [("built-in", "hci1", "Built-in"), (SECOND, "hci0", "Desk")]
 
 
 def test_the_choice_reaches_the_service(tmp_path, monkeypatch):
@@ -113,7 +115,11 @@ if args[0] == "tree":
     sys.exit()
 if len(args) > 2 and args[2] in devices:
     if args[0] == "get-property":
-        print("b " + str(devices[args[2]][args[4]]).lower())
+        if args[4] == "Adapter":
+            print('o "%s"' % args[2].rsplit("/", 1)[0])
+            sys.exit()
+        v = devices[args[2]].get(args[4], False)
+        print("b " + str(v).lower() if isinstance(v, bool) else 's "%s"' % v)
     else:
         devices[args[2]][args[4]] = args[6] == "true"
         json.dump(state, open(path, "w"))
@@ -132,6 +138,8 @@ if args[0] == "get-property":
     v = state[hci].get(args[4])
     print("b " + str(v).lower() if isinstance(v, bool) else 's "%s"' % v)
 else:
+    if args[4] == "Powered" and state[hci].get("Busy"):
+        sys.exit(1)
     state[hci][args[4]] = args[6] == "true" if args[5] == "b" else args[6]
     json.dump(state, open(path, "w"))
 '''
@@ -157,7 +165,9 @@ class Desktop:
             (self.tools / name).chmod(0o755)
         self.env = os.environ | {"PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(tmp_path),
                                  "XDG_STATE_HOME": str(tmp_path / "s"), "XDG_RUNTIME_DIR": str(tmp_path),
-                                 "HANDTOP_BLUETOOTH_SYSFS": str(sysfs(tmp_path, **there)), "STATE": str(self.state)}
+                                 "HANDTOP_BLUETOOTH_SYSFS": str(sysfs(tmp_path, **there)), "STATE": str(self.state),
+                                 "HANDTOP_BLUETOOTH_MODE": str(tmp_path / "controller"),
+                                 "HANDTOP_BLUETOOTH_ALIASES": str(tmp_path / "aliases")}
 
     def icon(self):
         out = subprocess.run(["sh", str(SCRIPT)], env=self.env, capture_output=True, text=True).stdout
@@ -257,7 +267,7 @@ def test_a_connected_device_is_no_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(hb, "SYSFS", str(tmp_path / "bluetooth"))
     assert hb.adapters() == {"hci0": "built-in"}
     with d:
-        d.until(lambda d: d.saved.with_name("rg35xxh-bluetooth-trusted").exists(), 3)      # it would wait 10 s
+        d.until(lambda d: d.now()["hci0"]["Alias"] == "RG40XX V", 3)      # it would wait 10 s
 
 
 def test_off_from_before_usb_adapters_still_counts(tmp_path):
@@ -306,9 +316,11 @@ def trusted(d):
 
 @pytest.mark.parametrize("change", ["'Paired': <true>", "'Connected': <true>, 'Paired': <true>", "'Paired': <true>, 'Bonded': <true>"])
 def test_a_device_you_pair_is_trusted(tmp_path, change):
-    devices = {BUDS: {"Paired": True, "Trusted": False}, PC: {"Paired": False, "Trusted": False}}
+    devices = {BUDS: {"Paired": True, "Trusted": False, "Icon": "audio-headphones"}, PC: {"Paired": False, "Trusted": False}}
     d = Desktop(tmp_path, {"hci0": adapter(CHIP, "Mine", Devices=devices)}, hci0="serial")
-    d.saved.with_name("rg35xxh-bluetooth-trusted").touch()
+    (d.tools / "pgrep").write_text("#!/bin/sh\nexit 0\n")
+    d.saved.parent.mkdir(parents=True, exist_ok=True)
+    d.saved.with_name("rg35xxh-bluetooth-trusted").touch()      # the earlier ones had their turn
     with d:
         time.sleep(0.5)
         assert trusted(d) == set()                      # only what is paired from now on
@@ -316,13 +328,15 @@ def test_a_device_you_pair_is_trusted(tmp_path, change):
         d.until(lambda d: trusted(d) == {BUDS})
 
 
-def test_devices_paired_earlier_are_trusted_once(tmp_path):
-    devices = {BUDS: {"Paired": True, "Trusted": False}, PC: {"Paired": False, "Trusted": False}}
+def test_headphones_paired_earlier_are_trusted_once(tmp_path):
+    """Updated cards: nobody trusted them when they were paired. Not a PC, nor one you blocked."""
+    devices = {BUDS: {"Paired": True, "Trusted": False, "Icon": "audio-headphones"},
+               PC: {"Paired": True, "Trusted": False, "Icon": "computer"},
+               "dev_11_22_33_44_55_66": {"Paired": True, "Trusted": False, "Blocked": True, "Icon": "audio-headset"}}
     d = Desktop(tmp_path, {"hci0": adapter(CHIP, "Mine", Devices=devices)}, hci0="serial")
     with d:
         d.until(lambda d: trusted(d) == {BUDS} and d.saved.with_name("rg35xxh-bluetooth-trusted").exists())
-    devices[BUDS]["Trusted"] = False                    # you took it back in Bluetooth Manager
-    d.state.write_text(json.dumps({"hci0": adapter(CHIP, "Mine", Devices=devices)}))
+    d.state.write_text(json.dumps({"hci0": adapter(CHIP, "Mine", Devices=devices)}))    # you took it back
     with d:
         time.sleep(1)
         assert trusted(d) == set()
@@ -385,3 +399,88 @@ def test_one_coming_up_does_not_mark_the_other(tmp_path):
         d.event(POWERED % ("hci1", "true"))
         time.sleep(1)
         assert not (d.saved.exists() and d.saved.read_text())
+
+
+def test_only_a_real_pairing_of_approved_audio_grants_trust(tmp_path):
+    devices = {BUDS: {"Paired": True, "Trusted": False, "Icon": "audio-headphones"},
+               PC: {"Paired": True, "Trusted": False, "Icon": "computer"}}
+    d = Desktop(tmp_path, {"hci0": adapter(CHIP, "Mine", Devices=devices)}, hci0="serial")
+    d.saved.with_name("rg35xxh-bluetooth-trusted").touch()
+    with d:
+        d.event(PAIRED % (BUDS, "'Paired': <true>"))       # no manager
+        time.sleep(1.3)
+        (d.tools / "pgrep").write_text("#!/bin/sh\nexit 0\n")
+        d.event(PAIRED % (BUDS, """'Alias': <"test 'Paired': <true>">"""))
+        d.event(PAIRED % (PC, "'Paired': <true>"))
+        time.sleep(1.5)
+        assert trusted(d) == set()
+        devices[BUDS]["Paired"] = False
+        d.state.write_text(json.dumps({"hci0": adapter(CHIP, "Mine", Devices=devices)}))
+        d.event(PAIRED % (BUDS, "'Paired': <true>"))
+        time.sleep(1.5)
+        assert trusted(d) == set()
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_queued_power_on_does_not_forget_off(tmp_path, busy):
+    d = Desktop(tmp_path, {"hci0": adapter(CHIP, "Mine", Busy=busy)}, hci0="serial")
+    d.saved.write_text(CHIP + "\n")
+    (tmp_path / "age").write_text("6")
+    with d:
+        if not busy:
+            d.until(lambda d: not d.now()["hci0"]["Powered"])
+        d.event(POWERED % ("hci0", "true"))
+        if not busy:
+            d.event(POWERED % ("hci0", "false"))
+        time.sleep(1.5)
+        assert d.saved.read_text() == CHIP + "\n"
+
+
+@pytest.mark.parametrize("handover", ["replace", "mode"])
+def test_owner_changes_while_waiting_for_power(tmp_path, handover):
+    d = Desktop(tmp_path, {"hci0": adapter(DONGLE, "Mine", False)}, hci0="usb")
+    d.saved.write_text(DONGLE + "\n")
+    with d:
+        time.sleep(0.6)
+        if handover == "mode":
+            (tmp_path / "controller").touch()
+        address = DONGLE if handover == "mode" else SECOND
+        d.state.write_text(json.dumps({"hci0": adapter(address, "Mine")}))
+        time.sleep(1.5)
+        assert d.now()["hci0"]["Powered"]
+
+
+def test_after_mode_restores_name_and_off(tmp_path):
+    d = Desktop(tmp_path, {"hci0": adapter(DONGLE, "Pro Controller")}, hci0="usb")
+    d.saved.write_text(DONGLE + "\n")
+    (tmp_path / "aliases").mkdir()
+    (tmp_path / "aliases" / DONGLE.replace(":", "")).write_text("Pro Controller\nCouch")
+    (tmp_path / "controller").touch()
+    with d:
+        time.sleep(1)
+        assert d.now()["hci0"] == adapter(DONGLE, "Pro Controller")
+        (tmp_path / "controller").unlink()
+        d.until(lambda d: d.now()["hci0"] == adapter(DONGLE, "Couch", False))
+
+
+def test_turning_one_back_on_keeps_the_other_legacy_off_choice(tmp_path):
+    d = Desktop(tmp_path, {"hci0": adapter(CHIP, "Mine"), "hci1": adapter(DONGLE, "Desk")},
+                hci0="serial", hci1="usb")
+    d.saved.write_text("off\n")
+    with d:
+        d.until(lambda d: not any(a["Powered"] for a in d.now().values()))
+        d.state.write_text(json.dumps(d.now() | {"hci0": adapter(CHIP, "Mine")}))
+        d.event(POWERED % ("hci0", "true"))
+        d.until(lambda d: d.saved.read_text() == DONGLE + "\n")
+
+
+def test_only_fall_back_when_the_wanted_dongle_is_absent(monkeypatch):
+    monkeypatch.setattr(hb, "adapters", lambda: THREE)
+    monkeypatch.setattr(hb, "instance", lambda _: 42)
+    monkeypatch.setattr(hb, "saved_choice", lambda: SECOND)
+    monkeypatch.setattr(hb, "objects", bluez(hci0=(DONGLE, "A"), hci1=(CHIP, "B")))
+    assert hb.controller_adapter()[1] is None           # hci2 has no address yet
+    monkeypatch.setattr(hb, "objects", bluez(hci0=(DONGLE, "A"), hci1=(CHIP, "B"), hci2=(SECOND, "C")))
+    assert hb.controller_adapter()[1:3] == ("hci2", SECOND)
+    monkeypatch.setattr(hb, "adapters", lambda: {"hci1": "built-in"})
+    assert hb.controller_adapter()[1:3] == ("hci1", CHIP)

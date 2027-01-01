@@ -1,10 +1,16 @@
 [Unit]
 Description=Lights around the sticks, as chosen in Controls
 # Only on models that have them, once somebody chose something.
-ConditionPathExistsGlob=/sys/class/leds/*:kbd_backlight
-ConditionPathExists=/var/lib/handtop/stick-lights
+ConditionPathExists=/sys/class/leds/rgb:kbd_backlight/brightness
+# The first edit may still be sending when the handheld sleeps. Take the same
+# lock before reading the committed choice. Never load the staging file itself.
+ConditionPathExists=|/var/lib/handtop/stick-lights.new
+ConditionPathExists=|/var/lib/handtop/stick-lights
+# Rapid screen toggles still need the final request. There is no automatic restart.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/handtop-stick-lights apply
 TimeoutStartSec=20
+TimeoutStopSec=2

@@ -15,13 +15,13 @@ The coloured lights around the sticks, on models whose profile has `outputs.rgb_
 | Brightness | 5 to 100 % |
 | Red on low battery | below |
 
-A change is on at once, without a trial. It belongs to the handheld: every profile has it, and it is back after a restart. The lights go dark in sleep and with Screen off. The drawing on the page imitates the effect; its timing is not the lights' own.
+A change is on at once, without a trial. It belongs to the handheld: every profile has it, and it is back after a restart. Screen off cuts power to the lights. The kernel should do the same during sleep, which still needs checking on both models. The drawing on the page imitates the effect; its timing is not the lights' own.
 
 The lights use battery while they are on. The effects cost the handheld's processor nothing: the lights have a small controller that runs them.
 
 ### Red on low battery
 
-The lights breathe red slowly at the level of the low-battery warning and go back once you charge. It is the same value, not a copy: `LOW_BATTERY_WARN_PCT` in `/etc/rg35xxh/power.conf`, 10 % unless you change it. 0 turns the warning and the red off ([power-menu.md](power-menu.md)). If the lights are off, they stay off.
+The lights breathe red slowly at the level of the low-battery warning and go back once you charge. It is the same value, not a copy: `LOW_BATTERY_WARN_PCT` in `/etc/rg35xxh/power.conf`, 10 % unless you change it. 0 turns the warning and the red off ([power-menu.md](power-menu.md)). If the lights are off, they stay off. The battery watcher sends changes in the background and retries a failed request on its next check. Warnings and shutdown never wait for the lights.
 
 ## How it works
 
@@ -41,8 +41,9 @@ The lights breathe red slowly at the level of the low-battery warning and go bac
 - **One stick** (RG40XX V): all 16 colours are the same.
 - **After power comes on** the message goes out after 0.15 s and once more a second later: how long the controller takes to start isn't known.
 - **Saved** in `/var/lib/handtop/stick-lights`, one line: on or off, effect, speed, brightness, left and right colour, `red` or `plain`.
+  Controls sends edits in order, including the last one when you close the window. The helper replaces the saved choice after applying it. If the serial write fails, it switches the lights off and keeps the previous choice.
 - **Who may what:** the desktop user may run `set` with a complete choice, `low` and `normal` without a password (`/etc/sudoers.d/rg35xxh-sticklights`), nothing else.
-- **When:** `handtop-stick-lights.service` puts the saved choice into effect at boot, after each sleep (it cuts the power) and when Screen off begins or ends. `rg35xxh-lowbattery` runs `low` and `normal`.
+- **When:** `handtop-stick-lights.service` puts the saved choice into effect at boot, after each sleep and when Screen off begins or ends. Wake and Screen off request a fresh run even if the last one is still finishing. `rg35xxh-lowbattery` runs `low` and `normal`.
 - **In a report:** the Reporter's "Right now" lines have the choice and whether the power is on.
 - **Off by hand:** `sudo sh -c 'echo 0 > /sys/class/leds/rgb:kbd_backlight/brightness'`.
 

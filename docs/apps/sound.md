@@ -34,13 +34,13 @@ Only the speaker shows the volume; the others show where sound plays, and the ex
 |---|---|---|
 | Headphones into the jack | Headphones | "Sound plays on headphones" |
 | A Bluetooth or USB headset connects | The headset | Two: "QCY C1 connected" from Bluetooth or USB ([device-notify.md](../services/device-notify.md)), and "Sound plays on QCY C1" |
-| It disconnects, or the headphones come out | The output used before | "Sound plays on the handheld speaker"; for a headset also "QCY C1 disconnected" |
+| It disconnects, or the headphones come out | The most recent output still available, unless you already switched elsewhere | "Sound plays on QCY C1" if the headset was in use before the jack. A headset that disconnects also says "QCY C1 disconnected" |
 | A display that takes sound connects for the first time | Stays where it is | A toast: "Play sound on SAMSUNG?" |
 | You click that toast | The display | "Sound plays on SAMSUNG" |
 | You ignore it, or it times out (12 s) | Stays, and this display never asks again | |
 | The same display connects again | What you chose last time | "Sound plays on SAMSUNG" if that was the display, once the Display picker has closed |
 | A display that takes no sound connects | Stays | Nothing, and Sound doesn't list it |
-| The display is unplugged | The output used before | "Monitor disconnected" ([display.md](display.md)), and "Sound plays on the handheld speaker" if the sound was there |
+| The display is unplugged | The most recent output still available | "Monitor disconnected" ([display.md](display.md)), and "Sound plays on the handheld speaker" if sound returns there |
 | The display drops for up to 4 seconds (charger pulled, waking up) | Stays where it was: on the display, or on a headset you use meanwhile | Nothing |
 | You choose an output in Sound | That output | "Switching…" on its line until it is in use |
 
@@ -49,8 +49,8 @@ Only the speaker shows the volume; the others show where sound plays, and the ex
 - Bluetooth, USB and Display say what connected. Sound says where sound plays. So one headset shows two, on purpose: they don't wait for each other, and neither has to know about the other ([notifications.md](../notifications.md)).
 - Sound has one rule: **whenever the output in use changes, it says so once,** whatever the reason. A newer one takes the place of the last.
 - If the new output is muted: "It is muted. Vol+ turns it on."
-- **"Reduced sound quality"** when a headset drops to call mode, with the app's name: "Chromium is using your headset's microphone. Full quality returns when it stops." Once per recording. For a website it names the browser: PipeWire doesn't know the site.
-- **The question about a display** is an ordinary notification that can be clicked, like the one for a USB drive ("Open in Files"). Not clicking is an answer too.
+- **"Reduced sound quality"** when a headset drops to call mode, with the app's name: "Chromium is using your headset's microphone. Full quality returns when it stops." The notice names apps with an active link to that headset microphone. For a website it names the browser: PipeWire doesn't know the site.
+- **The question about a display** is an ordinary notification that can be clicked, like the one for a USB drive ("Open in Files"). Letting a delivered question expire counts as No. A delivery error leaves the question open for the next connection. A reply only applies to the same connected display.
 - Quiet for the first 8 seconds after login. With the Sound window open it speaks as always: a rule with exceptions is harder to learn than one more notification.
 
 **Details that matter**
@@ -61,7 +61,7 @@ Only the speaker shows the volume; the others show where sound plays, and the ex
 - **A headset that changes between music and call mode** isn't "connecting": it doesn't take sound back from an output you chose meanwhile.
 - **Choosing another output while a display is connected** is remembered for that display: next time it stays silent. Choosing the display is remembered the same way.
 - **The question about a display waits** until the Display picker has closed, because the picker covers it. If the display is gone by then, nothing is asked.
-- **Pulled headphones don't pause anything.** Sound goes on through the speaker, at the speaker's own volume.
+- **Pulled headphones don't pause anything.** If a headset was playing before you plugged in the wired headphones, sound returns to it if it's still there. If you were using the speaker, it plays at its own volume. A newer choice or connection takes precedence.
 
 ## Volume and mute
 
@@ -80,7 +80,7 @@ Only the speaker shows the volume; the others show where sound plays, and the ex
 | Change an app's volume | Only that app, relative to the output's volume |
 | **Mono sound** on | Left and right are mixed and play the same on both sides, at once and without a gap, on every output, also ones connected later. It stays on over a restart |
 
-The right stick scrolls and never changes a volume on the way, as in Controls. A slider you are moving doesn't jump: changes made elsewhere show a moment after you let go.
+Scroll as in Controls without changing a volume on the way. By default use the right stick, Y with the stick on the RG40XX V, or Y with the D-pad on the RG35XX SP. A slider you are moving doesn't jump: changes made elsewhere show a moment after you let go.
 
 ## The window
 
@@ -91,7 +91,7 @@ Three tabs, like Controls. It always opens on **Output**, the reason most people
 - **Play sound on:** one line per output, the one in use marked. The whole line is the target. The built-in output is "Handheld speaker" or "Headphones" after what is plugged in; a display has its own name from its EDID, or "Display"; Bluetooth and USB devices have theirs.
 - **Volume** of the output in use.
 - **Test sound**, two buttons. **Left, right:** a voice says "front left", then "front right", which also shows swapped sides or a side that is missing. **Around you:** footsteps on gravel that circle you twice in 12 seconds, clockwise from the front. The button becomes "Stop", and the text beside it says "Turn Mono sound on and off to hear the difference.": in stereo the sound moves, in mono it stays in the middle. It needs headphones to work fully; from the handheld's speakers it mostly moves from side to side.
-- **Mono sound:** for one earbud, hearing in one ear, or a display that plays one side only. Off by default. One switch for all outputs. On a handheld with [one speaker](#one-speaker) it is on and fixed while that speaker plays.
+- **Mono sound:** for one earbud, hearing in one ear, or a display that plays one side only. Off by default. One switch for all outputs. On a handheld with [one speaker](#one-speaker) the switch locks on while that speaker plays and WirePlumber confirms its one-speaker setting.
 
 | Situation | What it shows |
 |---|---|
@@ -105,9 +105,9 @@ Three tabs, like Controls. It always opens on **Output**, the reason most people
 The handhelds have no microphone of their own.
 
 - **Record with:** one line per microphone. A single one is always the one used.
-- **Volume,** and **Test:** records 4 seconds and plays them back. The text beside it leads through it: "Speak now…", "Playing it back…". The recording is in memory only while it plays and is then deleted.
+- **Volume** and **Test** let you set the level, record four seconds and hear them back. The prompts are “Speak now…” and “Playing it back…”. The recording goes straight from memory to the player through a pipe. Closing Sound stops the test and discards the recording.
 - **Level bars** under the test.
-- **Bluetooth headset** (only while one with a microphone is connected): whether an app may use its microphone.
+- **Bluetooth headset** controls whether apps may use the headset microphone. The switch stays available while off, even if the microphone disappears. If turning it on doesn't bring the microphone back, reconnect the headset.
 
 | Situation | What it shows |
 |---|---|
@@ -133,7 +133,7 @@ The handhelds have no microphone of their own.
 - **Not clicking the question about a display counts as no.** The other way round, a monitor without speakers would ask at every connection. Cost: a missed toast has to be made up for in Sound.
 - **No level meter all the time,** for the reason above. A label such as "Input detected" was left out: moving bars say it.
 - **The mute button says what it does,** not what the state is; the state stands where the percentage was.
-- **Displays don't take over even after a yes for another one.** Each display has its own answer.
+- **Displays don't take over even after a yes for another one.** Each display has its own answer. When a different TV connects without a saved Yes, Sound checks for an HDMI output left on by the last TV and switches it off before waiting for the picker or a reply.
 - **One mono switch for all outputs,** not one per device: it belongs to the listener, not to the headphones.
 - **A test sound made here** instead of a recording: the free recordings found were long, needed an account or excluded commercial use.
 - **No large extra process.** The handhelds have 1 GB of memory, and a Python program with a window costs about 45 MB. What follows the sound all the time is a shell script.
@@ -143,29 +143,34 @@ The handhelds have no microphone of their own.
 Some models have one speaker (`outputs.speakers = 1` in the profile). While it plays:
 
 - **Left and right are mixed on it**, always. Whether such a speaker gets both sides or only the left one isn't known; mixed, nothing is missing either way.
-- **Mono sound** is on and greyed out: "This handheld has one speaker". Your own setting stays for everything else.
-- **Both tests stay,** with a warning: "One speaker, so left and right sound the same. Try it with headphones."
+- **Mono sound** is on and greyed out while WirePlumber reports the one-speaker setting as active. If the setting is missing after a restart, the switch shows your own setting and remains usable.
+- **Both tests stay.** While the mix is on, the warning reads “One speaker, so left and right sound the same. Try it with headphones.”
 
 Headphones, displays, Bluetooth and USB devices are stereo as on every model.
 
 ## How it works
 
-The window follows PipeWire through one `pw-dump --monitor` while it is open and changes things with `wpctl`, one at a time in a worker thread, so a slow PipeWire never blocks it. If PipeWire restarts, the window follows the new one.
+The window follows PipeWire through one `pw-dump --monitor` while open. If PipeWire restarts, the window follows the new one. Output switching has its own worker so Mute stays available. The four-second switch timeout starts at the click.
 
-- **Headphones taking over** is a small WirePlumber script, `/usr/local/share/wireplumber/scripts/handtop-take-over.lua`, loaded by `53-handtop-take-over.conf`. WirePlumber goes back to the output you chose last even when headphones are connected after that; the script makes connecting them count as choosing them. Going back afterwards is WirePlumber's own doing. The script is only "wanted": if it fails to load, WirePlumber runs without it (tried with a broken script).
-- **Mono** is the WirePlumber setting `handtop.mono` (`54-handtop-mono.conf`), applied to each output by `handtop-mono.lua`. It gives PipeWire a small mixer to run inside the output (`audioconvert.filter-graph`, left and right at half level each), so nothing reconnects and full-volume sound can't distort. A sound on one side only gets quieter, one on both sides stays as loud. WirePlumber has its own setting for this from 0.5.12; Debian 13 has 0.5.8. When Debian catches up, use that and drop the script.
-- **One speaker** is a second setting, `handtop.one-speaker`, which `handtop-sound-status --watch` turns on at log-in and whenever WirePlumber restarts; it is never saved, so a card moved to another handheld goes by that one. `handtop-mono.lua` then mixes only the handheld's own output, and only while its speaker is in use: the headphones are another route of the same output, so it looks again when the route changes.
+- **Sliders** send the level and any unmute together. Sound rechecks the node serial and route before each write and only unmutes after the volume command succeeds.
+- **Test sounds and recording** use PipeWire object serials. A node number can belong to another device by the time a test starts. Tests stop when the selected route disappears, including a change between the jack and the speaker. When a headset switches modes during its microphone test, Sound can replay on the new output of that same headset.
+- **The Bluetooth level meter** only joins an active recording linked to that microphone. Its stream is marked as a monitor so it cannot ask for call mode itself.
+- **Headphones taking over** is a WirePlumber script, `/usr/local/share/wireplumber/scripts/handtop-take-over.lua`, loaded by `53-handtop-take-over.conf`. A connection counts as choosing the output. A new profile on the same device keeps your choice. WirePlumber weighs device priority when going back, and the jack and speaker share one output. The script keeps the order of use and remembers when the jack took over in `handtop-outputs`, so pulling the plug also works after a WirePlumber restart. The script is only "wanted". If it fails to load, WirePlumber runs without it.
+- **Mono** is the WirePlumber setting `handtop.mono` (`54-handtop-mono.conf`), applied to each output by `handtop-mono.lua`. It gives PipeWire a small mixer to run inside the output (`audioconvert.filter-graph.0`, left and right at half level each), so nothing reconnects and full-volume sound can't distort. A sound on one side only gets quieter, one on both sides stays as loud. WirePlumber has its own setting for this from 0.5.12; Debian 13 has 0.5.8. When Debian catches up, use that and drop the script.
+- **One speaker** is a second setting, `handtop.one-speaker`, set from the model profile at login. The taskbar starts the watcher on desktops with an older autostart. A marker in `$XDG_RUNTIME_DIR` lets WirePlumber restore the flag on restart. Each start of WirePlumber also runs `handtop-sound-status --wireplumber-started` (a user unit drop-in), which ties the watcher to the new process. The next boot reads the profile again. `handtop-mono.lua` then mixes only the handheld's own output, and only while its speaker is in use: the headphones are another route of the same output, so it looks again when the route changes. The runtime setting `handtop.speaker-mixed` becomes true when the output reports both mixer gains at half level.
 - **Settings are changed and saved in two commands** (`state.set_setting`). With `wpctl settings --save KEY VALUE`, WirePlumber 0.5.8 saves the value from before and goes back to it.
 - **"Around you"** is `/usr/local/share/handtop/sounds/around.ogg`, made by `tools/sound/make_around.py` from generated footsteps and MIT's measurements of a dummy head ([THIRD-PARTY.md](../../THIRD-PARTY.md)). To remake it: `python3 tools/sound/make_around.py steps around.wav`, then `ffmpeg -i around.wav -c:a libvorbis -q:a 4 around.ogg`.
-- **Notifications** start with `handtop-status.lua`: it writes the output in use, its mute, its volume as a step (0 to 3) and the recording apps to the metadata `handtop-sound`. `handtop-sound-status --watch` (labwc autostart) follows that with one `pw-metadata`, 1.4 MB together and idle until something changes, redraws the taskbar button (Waybar `image#sound`, signal 12) and runs `handtop-sound changed` for each change other than volume and mute, which compares with the last one shown (`$XDG_RUNTIME_DIR/handtop-sound-last.json`). A headset that only changes its mode takes its output away for a moment; the script waits up to 5 seconds then, so that isn't announced as a move.
+- **Notifications** start with `handtop-status.lua`: it writes the output in use, its mute, its volume as a step (0 to 3) and the apps actively recording through a Bluetooth headset microphone to the metadata `handtop-sound`. `handtop-sound-status --watch` (labwc autostart) follows that with one `pw-metadata`, 1.4 MB together and idle until something changes, redraws the taskbar button (Waybar `image#sound`, signal 12) and passes each route or recording change to `handtop-sound changed` with the identity and time captured by WirePlumber. Delivery retries once if the notification service fails. A notice says that the output is muted only if it still is a moment later: every change between speaker and jack is silent for a moment. A headset that only changes its mode takes its output away for a moment; the script waits up to 5 seconds then, so that isn't announced as a move.
 - **Volume and mute of the handheld's output** are read from its card's route. While nothing plays, PipeWire changes them there and not at the output itself.
 - **Changes come in pieces:** `pw-dump --monitor` prints only those metadata entries that changed. `state.Graph` keeps the others.
+- **Bluetooth LE MIDI** discovery and advertising are disabled in the main WirePlumber profile because the MIDI monitor shipped with PipeWire 1.4.2 can interrupt sound when Bluetooth restarts. Bluetooth headsets, controllers and USB MIDI remain available. To opt in to LE MIDI, put `wireplumber.profiles = { main = { monitor.bluez-midi = optional } }` in `~/.config/wireplumber/wireplumber.conf.d/90-bluetooth-midi.conf` and run `systemctl --user restart wireplumber` when audio is idle.
 - **HDMI sound** ([kernel.md](../kernel.md)) has one card for all displays, and its driver can't tell whether one is connected. The card stays off (`51-handtop-hdmi.conf`) until a display is there that takes sound and is wanted. `rg35xxh-display` runs `handtop-sound display-connected` and `display-gone`, which decide and exit; `display-gone` also runs at every login, because WirePlumber remembers the card as on after a power cut. Whether a display takes sound comes from its EDID ("basic audio"). Without an EDID there is no sound and no question.
+- **Switching to HDMI** has one five-second limit for the card, the output and the change of default. Sound checks that the same display is still connected before switching. If WirePlumber restarts while a TV is playing, the sound watcher can restore it when it reports the new output. This requires the same display, a saved Yes and no newer output selection.
 - **Choices per display:** `~/.config/rg35xxh/sound.json`, `{"displays": {"SAM-7503-01000e00": true}}`, keyed by maker, product and serial number. A broken file counts as empty. Delete it to be asked again.
 - **Volume per app** is remembered by WirePlumber for each kind of sound: everything that calls itself "music" (Music, mpv, `pw-play`) shares one. Our own test sounds are kept out of that (`state.restore-props=false`), or a test could change how loud your music starts.
 - **An app recording is told apart from our own listening** by the stream's name (`handtop-sound-test`), else the bars would hold a headset in call mode after the app stopped.
 - **Muting the handheld's own output** is done with the codec's Line Out switch ([desktop.md](../desktop.md)): it works at once and playback goes on, while the Speaker switch stops playback.
-- **Volume when the output changes** is `handtop-volume.lua` (`56-handtop-volume.conf`), which steps in before WirePlumber sets a new route. Two things made a muted or quiet speaker heard after pulling the headphones (measured on an RG35XX H): the kernel's codec driver waits 0.7 s each time it turns the speaker's amplifier on, and PipeWire sets the mute only after that; and a new volume reaches sound that is already queued 50 to 80 ms late. So the script mutes the old route in hardware first, changes to the new one muted, and gives it its own values 150 ms after the change has gone through. Setting the mute and the route in one step isn't enough. `amixer -c 0 events` shows the order. For a headset it carries volume and mute from one mode to the other; WirePlumber keeps them apart, and a new one starts at the default. It asks for the routes twice at every change, so the rule has to hold for both rounds (`tests/volume_rules.lua` plays that through). If the script doesn't load, the default is 40 % for everything.
+- **Volume when the output changes** is `handtop-volume.lua` (`56-handtop-volume.conf`), which steps in before WirePlumber sets a new route. Two things made a muted or quiet speaker heard after pulling the headphones (measured on an RG35XX H): the kernel's codec driver waits 0.7 s each time it turns the speaker's amplifier on, and PipeWire sets the mute only after that; and a new volume reaches sound that is already queued 50 to 80 ms late. So the script mutes the old route in hardware first, changes to the new one muted, and waits for 150 ms of continuous confirmation before restoring its volume and mute. A reversal starts the wait again. If the change is still unconfirmed after three seconds, the output stays muted. Check the output in Sound before unmuting. Setting the mute and the route in one step isn't enough. `amixer -c 0 events` shows the order. WirePlumber asks for routes twice at every change (`tests/volume_rules.lua` plays that through). Both rounds use the same headset volume and mute. The script saves them together in `handtop-headsets`, including the stereo balance for the return from a mono call. An ALSA output without routes gets the same 40 % starting level from `50-rg35xxh.conf` when it has no saved volume.
 - **Vol+ unmutes** in the input daemon (`_volume_worker`) and for keyboards in labwc's `rc.xml`.
 - **On a card without the HDMI modules** no display is offered; everything else works.
 
@@ -175,7 +180,7 @@ Without a handheld: `src/sound/tests` (PipeWire's state, EDIDs, the display rule
 
 On a handheld, after a change to any of the tables above:
 
-1. Play music. Headphones in and out: sound moves, and comes back at the speaker's volume. One notification each time.
+1. Play music on the speaker. Plug headphones in and pull them out. Sound moves and comes back at the speaker's volume. Repeat with a Bluetooth headset playing first. Sound returns to the headset. One notification each time.
 2. Bluetooth headset: connects and takes over, with two notifications; choose the speaker; record in an app: the speaker stays in use.
 3. Output: "Left, right" on each output, on the correct side. "Around you" with headphones; switch Mono on and off meanwhile, then connect a Bluetooth headset with Mono on: it is mono too.
 4. Mute, then Vol+: sound is back. Music on, speaker muted: headphones in (they play), out: not a sound from the speaker. Unmute: it plays. The same with the speaker at 10 % and the headphones at 80 %: no loud moment.

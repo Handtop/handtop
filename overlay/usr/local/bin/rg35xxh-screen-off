@@ -5,11 +5,20 @@
 #                                stays on, and Vol still sets the volume without waking the screen
 #                                (the flag's first line "music" tells the input daemon)
 R="${XDG_RUNTIME_DIR:-/tmp}"
+# Input can see the flag before wlopm or sudo has even started. Keep wake behind both.
+exec 8>>"$R/rg35xxh-screen.lock"
+flock -w 6 8 || exit 1
+mode=on
 if [ "${1:-}" = --music ]; then
-  echo music > "$R/rg35xxh-screen-off"
-  wlopm --off '*'
-  exec sudo -n /usr/local/sbin/rg35xxh-lowpower on-audio
+  echo music > "$R/rg35xxh-screen-off" || exit 1
+  mode=on-audio
+else
+  : > "$R/rg35xxh-screen-off"
 fi
-: > "$R/rg35xxh-screen-off"
-wlopm --off '*'
-exec sudo -n /usr/local/sbin/rg35xxh-lowpower on
+if timeout -k 1 2 wlopm --off '*' && timeout -k 1 6 sudo -n /usr/local/sbin/rg35xxh-lowpower "$mode"; then
+  exit 0
+fi
+# Undo a partial entry even when the caller (Music, for example) doesn't check our exit status.
+exec 8>&-
+rg35xxh-screen-on
+exit 1

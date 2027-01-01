@@ -141,6 +141,7 @@ class Core:
         self.pointer_scale = 1.0    # speed factor of the screen the pointer is on (set by the daemon)
         self.held = {}              # name -> press time
         self.swallowed = set()      # buttons whose press was consumed (e.g. screen wake)
+        self.resuming = False       # sampling the wake buttons must not act on them
         self.power_fired = False
         self.start_fired = False
         self.osk_pressed_button = None  # button that triggered the current OSK press
@@ -163,7 +164,7 @@ class Core:
         self.test_seen = set()      # buttons pressed since it started
         self.test_last = None       # the last of them
         self.test_press_at = 0.0    # when it was pressed (or the test started)
-        self.test_ended = None      # why the last test ended: hold | idle | screen | mode | app
+        self.test_ended = None      # why the last test ended: hold | idle | screen | mode | sleep | app
         self.last_tick = None
         self.acc = [0.0, 0.0, 0.0, 0.0]   # sub-unit accumulators: x, y, wheel v, wheel h
 
@@ -250,6 +251,12 @@ class Core:
         return []
 
     def button(self, name, pressed, t):
+        if self.resuming and pressed:
+            if name == "start":
+                self.start_fired = True     # wait for a new hold to leave gamepad mode
+            self.held[name] = t
+            self.swallowed.add(name)
+            return []
         if self.testing:
             return self._test_button(name, pressed, t)
         if pressed:
@@ -264,19 +271,8 @@ class Core:
             return False, []
         if self.testing:
             return True, []
-        out = self._release_all_desktop(set(self.held) - self.swallowed)
-        out += self._release_combos()
-        if self.osk_pressed_button:
-            out.append(("osk", "release"))
-        self.osk_pressed_button = self.osk_shift_button = self.osk_key_next = None
-        self.osk_next_repeat.clear()
-        self.vol_repeat.clear()
-        self.level_bound.clear()
-        self.dpad_bound.clear()
-        self.scroll_modifiers.clear()
-        self._forget_stick_dirs()
+        out = self._release_inputs()
         self.swallowed |= set(self.held)     # held since before the test: not part of it
-        self.acc = [0.0, 0.0, 0.0, 0.0]
         self.testing = True
         self.test_seen, self.test_last, self.test_ended = set(), None, None
         self.test_press_at = t
@@ -324,7 +320,8 @@ class Core:
         self.held[name] = t
         out = []
 
-        if (self.screen_off_music and name in ("vol_up", "vol_down") and "f" not in self.held):
+        f_down = "f" in self.held and "f" not in self.swallowed
+        if self.screen_off_music and name in ("vol_up", "vol_down") and not f_down:
             # Music playing with the screen off: Vol changes the volume (always the volume, whatever
             # Vol is bound to) and the screen stays off; repeats while held like on the desktop.
             cmd = "volume_up" if name == "vol_up" else "volume_down"
@@ -342,7 +339,7 @@ class Core:
             return out
         if name in ("vol_up", "vol_down"):
             direction = "up" if name == "vol_up" else "down"
-            if "f" in self.held:
+            if f_down:
                 self.f_used = True
                 cmd = "brightness_" + direction             # F + Vol: always brightness
             else:
@@ -359,14 +356,14 @@ class Core:
             return out  # modifier, never forwarded; external modes: Home on tap / hold (_release, tick)
 
         if self.mode == "gamepad":
-            if name == "select" and self._external() and "f" in self.held:
+            if name == "select" and self._external() and f_down:
                 self.f_used = True
                 self.capture_down = True
                 return [("pad_key", CAPTURE_KEY, 1)]
             if name == "start":
                 self.start_fired = False
             out = self._pad_button(name, True)
-            if self.combo_exit and all(b in self.held for b in EXIT_COMBO):
+            if self.combo_exit and all(b in self.held and b not in self.swallowed for b in EXIT_COMBO):
                 for b in EXIT_COMBO:                       # release them on the other device
                     out.extend(self._pad_button(b, False))
                 self.swallowed |= set(self.held)
@@ -378,7 +375,9 @@ class Core:
             # Button combinations ("l1+a" bindings), hold-modifier style: hold the first button, press
             # the second, and the combination's action runs instead of the second's. The first
             # button's own action then runs only when it is tapped alone (on release).
-            for first in [f for f in self.combo_first if f in self.held and f != name]:
+            for first in self.combo_first:
+                if first == name or first not in self.held or first in self.swallowed:
+                    continue
                 act = self.bind.get(f"{first}+{name}")
                 if act:
                     self.combo_used.add(first)
@@ -676,6 +675,45 @@ class Core:
             return [("cmd", action)]
         return []
 
+    def _release_inputs(self):
+        out = []
+        if self.mode == "desktop":
+            out = self._release_all_desktop(set(self.held) - self.swallowed)
+            out += self._release_combos()
+            out += self._release_osk()
+        self.vol_repeat.clear()
+        self.level_bound.clear()
+        self.dpad_bound.clear()
+        self.scroll_modifiers.clear()
+        self._forget_stick_dirs()
+        self.acc = [0.0, 0.0, 0.0, 0.0]
+        return out
+
+    def suspend(self):
+        """Keep the mapping, but never depend on seeing a release while asleep."""
+        self.test_stop("sleep")
+        out = self._release_inputs()
+        held, self.held = self.held, {}     # the hat is computed from the remaining directions
+        self.swallowed.clear()
+        self.last_tick = None
+        self.axes = dict.fromkeys(self.axes, 0.0)
+        if self.mode == "gamepad":
+            for name in held:
+                out += self._pad_button(name, False)
+            if self.home_down or self.home_release_at is not None:
+                out.append(("pad_key", HOME_KEY, 0))
+            if self.capture_down:
+                out.append(("pad_key", CAPTURE_KEY, 0))
+            self._reset_external_buttons()
+            out += [("pad_abs", PAD_AXES[name], 0) for name in self.axes]
+        return out
+
+    def _release_osk(self):
+        out = [("osk", "release")] if self.osk_pressed_button else []
+        self.osk_pressed_button = self.osk_shift_button = self.osk_key_next = None
+        self.osk_next_repeat.clear()
+        return out
+
     def _release_combos(self):
         """Let go of running combinations and forget waiting first buttons (mode switch, reload)."""
         out = []
@@ -715,6 +753,7 @@ class Core:
         self.test_stop("mode")             # asked for from outside (External Controller)
         out = self._release_all_desktop()
         out += self._release_combos()
+        out += self._release_osk()
         self.dpad_bound.clear()            # released just now; their release comes in gamepad mode
         self.level_bound.clear()
         self.scroll_modifiers.clear()
@@ -722,7 +761,8 @@ class Core:
         self.mode = "gamepad"
         self.start_fired = False
         # The Start press that triggered the switch must not reach the pad.
-        self.swallowed.add("start")
+        if "start" in self.held:
+            self.swallowed.add("start")
         self.acc = [0.0, 0.0, 0.0, 0.0]
         out.append(("mode", "gamepad"))
         for name, v in self.axes.items():
@@ -738,10 +778,7 @@ class Core:
         self._reset_external_buttons()
         if self.mode == "gamepad":
             return []
-        out = self._enter_gamepad()
-        if "start" not in self.held:      # no Start press to swallow: let the next one through
-            self.swallowed.discard("start")
-        return out
+        return self._enter_gamepad()
 
     def request_desktop(self):
         """Leave gamepad mode on request (the BT Controller link ended)."""
@@ -784,8 +821,9 @@ class Core:
         if name in PAD_TRIGGERS:
             return [("pad_abs", PAD_TRIGGERS[name], 255 if pressed else 0)]
         if name in DPAD:
-            hx = (1 if "right" in self.held else 0) - (1 if "left" in self.held else 0)
-            hy = (1 if "down" in self.held else 0) - (1 if "up" in self.held else 0)
+            held = self.held.keys() - self.swallowed
+            hx = (1 if "right" in held else 0) - (1 if "left" in held else 0)
+            hy = (1 if "down" in held else 0) - (1 if "up" in held else 0)
             return [("pad_abs", "ABS_HAT0X", hx), ("pad_abs", "ABS_HAT0Y", hy)]
         return []
 

@@ -13,13 +13,13 @@ def test_request_ignores_answers_to_another_test(tmp_path):
     now = [0.0]
     r = buttontest.Request(str(tmp_path), clock=lambda: now[0])
     want, feed = tmp_path / buttontest.WANT, tmp_path / buttontest.FEED
-    assert want.read_text().strip() == r.id
+    assert want.read_text().split() == [r.id, "0.0"]
     assert r.read() is None
     for bad in ("", "{", "[]", json.dumps({"id": "older", "held": ["a"]})):
         feed.write_text(bad)
         assert r.read() is None
     now[0] = 1.5
-    feed.write_text(json.dumps({"id": r.id, "held": ["a"]}) + "\n")
+    feed.write_text(json.dumps({"id": r.id, "at": 1.5, "held": ["a"]}) + "\n")
     assert r.read()["held"] == ["a"]
     now[0] = 3.4
     assert not r.silent()
@@ -28,6 +28,21 @@ def test_request_ignores_answers_to_another_test(tmp_path):
     r.close()
     r.close()
     assert not want.exists()
+
+
+def test_old_answer_cannot_keep_a_test_alive(tmp_path):
+    now = [10.0]
+    r = buttontest.Request(str(tmp_path), clock=lambda: now[0])
+    feed = tmp_path / buttontest.FEED
+    for stamp in (None, 7, 11, "oops"):
+        feed.write_text(json.dumps({"id": r.id, "at": stamp}))
+        assert r.read() is None
+    feed.write_text(json.dumps({"id": r.id, "at": 10.0}))
+    assert r.read() is not None
+    now[0] = 11.9
+    r.read()
+    now[0] = 12.1
+    assert r.read() is None and r.silent()
 
 
 def test_line_names_the_buttons():

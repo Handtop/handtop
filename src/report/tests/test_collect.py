@@ -17,7 +17,7 @@ _BOOT = datetime(2026, 12, 3, 10).timestamp()
 
 
 def _row(line, seconds, identifier="systemd", unit=None, transport="stdout", wall=None, comm=None,
-         priority=None):
+         priority=None, manager_unit=None):
     return json.dumps({
         "PRIORITY": priority,
         "_COMM": comm,
@@ -25,6 +25,7 @@ def _row(line, seconds, identifier="systemd", unit=None, transport="stdout", wal
         "__REALTIME_TIMESTAMP": str(round((_BOOT + (seconds if wall is None else wall)) * 1_000_000)),
         "SYSLOG_IDENTIFIER": identifier,
         "_SYSTEMD_UNIT": unit,
+        "UNIT": manager_unit,
         "_TRANSPORT": transport,
         "MESSAGE": line,
     })
@@ -390,6 +391,73 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([(e["group"], e["line"]) for e in collect.recent_events()], [
             ("sound", "sound moves to bluez_output.<mac>.1: connected"),
             ("sound", "<WpNode:36:<address>> alsa_output.platform-5096000.codec: mono on")])
+
+    def test_old_usb_audio_notices_and_warnings_keep_only_the_kind(self):
+        suffix = ".usb-Example_DAC_TEST9876-00.analog-stereo"
+        self.responses["handtop"] = [
+            _row(f"s-handtop: sound moves to alsa_output{suffix}: connected", 1, identifier=None,
+                 comm="wireplumber", priority=5),
+            _row(f"s-handtop: <WpNode:36:0xaaaae380cdb0> alsa_output{suffix}: mono on", 2,
+                 identifier=None, comm="wireplumber", priority=5)]
+        self.responses["journal"] = [
+            _row(f"Failed to create alsa_input{suffix}: busy", 3, identifier="wireplumber"),
+            _row("alsa_card.usb-Example_DAC_TEST9876-00 failed, id 0bda:a729", 4, identifier="pipewire")]
+        self.assertEqual(pairs(collect.draft("problem")["events"]), [
+            ("handtop", "sound moves to USB: connected"),
+            ("handtop", "<WpNode:36:<address>> USB: mono on"),
+            ("journal", "Failed to create USB: busy"),
+            ("journal", "USB failed, id 0bda:a729")])
+
+    def test_display_names_in_summaries_retries_and_command_errors(self):
+        name = "내 화면-42"
+        head = "off cur=- transform=- modes=0 pref=-"
+        real = "HDMI-A-1 on cur=1920x1080@60.000 transform=normal modes=50 pref=3840x2160@30.000"
+        retry = "did not apply transform 90; trying normal"
+        command = "--on --mode 1920x1080@60.000Hz --pos 0,0"
+        self.write_log("session/display.log", [
+            f"2026-12-03 10:00:01 picker open: mode=extend picker=yes | {real}; PrivateTablet {head}",
+            f"2026-12-03 10:00:02   {name} {retry} | {name} {head}; {real}",
+            f"2026-12-03 10:00:03   wlr-randr --output {name} {command}: "
+            f"Command '['wlr-randr', '--output', '{name}', '--on']' returned non-zero exit status 1."], 3)
+        self.responses["handtop"] = [
+            _row("rg35xxh-display: PrivateTablet did not accept a mode with transform unchanged; "
+                 f"trying 1280x720@60.000 | PrivateTablet {head}", 4, identifier="rg35xxh-display")]
+        self.assertEqual([e["line"] for e in collect.recent_events()], [
+            f"picker open: mode=extend picker=yes | {real}; <output> {head}",
+            f"<output> {retry} | <output> {head}; {real}",
+            f"wlr-randr --output <output> {command}: returned non-zero exit status 1.",
+            f"<output> did not accept a mode with transform unchanged; trying 1280x720@60.000 | <output> {head}"])
+
+    def test_volume_units_and_filesystem_errors_keep_the_result(self):
+        unit = "media-user-PRIVATE.mount"
+        self.responses["journal"] = [
+            _row(f"{unit}: Unmounting timed out. Terminating.", 1),
+            _row(f"Failed unmounting {unit} - /media/user/PRIVATE Files.", 2),
+            _row(r"dev-disk-by\x2dlabel-PRIVATE.device: Job dev-disk-by\x2dlabel-PRIVATE.device/start "
+                 "failed with result 'timeout'.", 3),
+            _row("boot-firmware.mount: Failed with result 'exit-code'.", 4),
+            _row("Timed out waiting for device PRIVATE Files.", 7, manager_unit="dev-disk-by-label-PRIVATE.device")]
+        prefix = "EXT4-fs error (device mmcblk0p2): ext4_lookup:1781: inode #112: comm thunar: "
+        self.responses["kernel"] = [
+            _row(prefix + "'Secret-Notes.pdf' linked to parent dir", 5, transport="kernel"),
+            _row(prefix + "Deleting file 'work's-notes.txt' with no links", 6, transport="kernel")]
+        self.assertEqual([e["line"] for e in collect.draft("problem")["events"]], [
+            "mount: Unmounting timed out. Terminating.", "mount: Failed unmounting",
+            "device: failed with result 'timeout'.", "boot-firmware.mount: Failed with result 'exit-code'.",
+            prefix + "'<path>' linked to parent dir", prefix + "Deleting file '<path>' with no links",
+            "device: Timed out waiting for device"])
+
+    def test_appended_logs_need_no_write_on_this_boot(self):
+        self.write_log("session/lowbattery.log", [
+            "2026-12-03 08:59:59 rg35xxh-lowbattery: battery 5%: shutting down",
+            "2026-12-03 09:59:50 rg35xxh-lowbattery: battery 5%: shutting down"], -10)
+        self.write_log("session/autosleep.log", [
+            "2026-12-03 09:30:00 rg35xxh-autosleep: idle, going to sleep", "undated"], -1800)
+        self.assertEqual([(e["boot"], e["line"]) for e in collect.recent_events()], [
+            (-1, "rg35xxh-autosleep: idle, going to sleep"),
+            (-1, "rg35xxh-lowbattery: battery 5%: shutting down")])
+        with patch.object(collect, "_previous_boot_time", return_value=None):
+            self.assertEqual(collect.recent_events(), [])
 
     def test_display_sleep_and_battery_logs_reach_into_the_previous_boot(self):
         modes = "HDMI-A-1 on cur=1920x1080@60.000 transform=normal modes=50 pref=3840x2160@30.000"

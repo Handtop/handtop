@@ -7,6 +7,10 @@ case "$1" in
   pre) timeout 3 /usr/local/sbin/handtop-bluetooth-wake save ;;
   post)
     cut -d' ' -f1 /proc/uptime > /run/handtop-resumed
-    systemctl --no-block start handtop-bluetooth-wake.service handtop-stick-lights.service ;;
+    timeout -k 1 2 systemctl --no-block restart handtop-bluetooth-wake.service
+    # A start can merge with the pre-sleep run even after its last write.
+    if [ -e /sys/class/leds/rgb:kbd_backlight/brightness ]; then
+      timeout -k 1 2 systemctl --no-block restart handtop-stick-lights.service
+    fi ;;
 esac
 exit 0

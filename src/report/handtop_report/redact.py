@@ -34,6 +34,9 @@ _NM_REASON = (r"(?:none|now-managed|connection-assumed|carrier-changed|supplican
               r"supplicant-timeout|config-failed|user-requested|no-secrets|ip-config-unavailable)")
 _RADIO_ERROR = r"(?:WRONG_KEY|CONN_FAILED|AUTH_FAILED|NO_SSID_FOUND)"
 _UNIT = "(?:" + "|".join(re.escape(unit) for unit in sorted(FAILED_UNITS)) + ")"
+_UNIT_RESULT = (r"failed with result '(?:exit-code|signal|timeout|resources|start-limit-hit|core-dump|dependency|"
+                r"watchdog|oom-kill|protocol)'|(?:main|control) process exited, code=(?:exited|killed|dumped), "
+                r"status=[0-9]{1,3}(?:/(?:FAILURE|TERM|KILL|SEGV))?")
 _STATE_FILES = (
     "labwc.log", "session/waybar.log", "session/inputd.log", "session/kanshi.log",
     "rg35xxh/theme/theme.env",
@@ -74,9 +77,7 @@ _SAFE_MESSAGES = re.compile("|".join((
     r"unexpected event for opcode 0x[0-9a-f]{4}|failed to reset device(?: \(-[0-9]{1,4}\))?)",
     r"(?:Bluetooth: )?(?:Device )?<mac> (?:connected|disconnected|connection failed)",
     r"profiles/input/device\.c:[a-z_]+\(\) (?:Failed to connect|Connection refused)(?:: <mac>)?",
-    rf"(?:(?:systemd|systemd-logind): )?(?:{_UNIT}: )?(?:failed with result '(?:exit-code|"
-    r"signal|timeout|resources|start-limit-hit|core-dump|dependency|watchdog|oom-kill)'|"
-    r"(?:main|control) process exited, code=(?:exited|killed|dumped), status=[0-9]{1,3}(?:/(?:FAILURE|TERM|KILL|SEGV))?)\.?",
+    rf"(?:(?:systemd|systemd-logind): )?(?:{_UNIT}: )?(?:{_UNIT_RESULT})\.?",
     r"(?:New|Removed) session [0-9]{1,6}(?: of user <user>)?\.?",
     r"Failed to start session for user <user>(?:: Permission denied)?\.?",
     r"Temporary failure in name resolution for <host>",
@@ -122,7 +123,7 @@ _SAFE_MESSAGES = re.compile("|".join((
     r"input daemon connected \((?:Switch controller mode|wired controller mode|BT Controller mode|"
     r"BT Controller mode, better compatibility|Switch Controller mode, Bluetooth)\)|"
     r"input daemon disconnected: stopping(?: (?:wired controller mode|BT Controller mode))?|"
-    # Subcommands 0x01 and 0x11 stay out: their bytes can hold the host's Bluetooth address.
+    # Reject pairing and flash writes. Older logs can include the peer address in their bytes.
     r"input daemon did not connect within 60 s: stopping|stopped(?: \((?:xbox|generic) profile\))?|"
     r"Bluetooth adapter: (?:none|hci[0-9]+ \((?:built-in|usb)\))|(?:the Bluetooth adapter is gone|no Bluetooth adapter): stopping|"
     rf"bluetoothd: (?:original|Xbox controller|{_CONTROLLER_NAME}) identity(?: usb:[0-9a-f:]{{1,20}}(?: 0x[0-9a-f]{{1,8}})?)?|"
@@ -134,7 +135,8 @@ _SAFE_MESSAGES = re.compile("|".join((
     r"(?:host trusted \(subscribed to the gamepad\)|unpaired \(paired during the mode, never used it\)): <mac>|"
     rf"reconnect to <mac> failed: {_ERRNO}(?:{_ERROR}|Host is down|No route to host|timed out)|"
     rf"disconnected: (?:channel [0-9]{{1,3}} closed|virtual cable unplug|mode ended|a different host connected|"
-    rf"send failed: {_ERRNO}{_ERROR})|input report mode 0x[0-9a-f]{{2}}|subcommand 0x(?!01|11)[0-9a-f]{{2}}(?: [0-9a-f]{{2}}){{0,8}}|"
+    rf"send failed: {_ERRNO}{_ERROR})|input report mode 0x[0-9a-f]{{2}}|"
+    r"subcommand 0x(?P<command>[0-9a-f]{2})(?: [0-9a-f]{2}){0,8}|"
     r"player lights [01]{4}|vibration (?:on|off)|gadget removed|USB gadget on [a-z0-9.-]{1,40} \([^()]{1,40}\))",
     rf"(?:rg35xxh-display: |kanshi: )?(?:output )?{_OUTPUT} (?:connected|disconnected|enabled|disabled)"
     rf"(?: at [0-9]{{2,5}}x[0-9]{{2,5}})?",
@@ -173,17 +175,20 @@ _URL = re.compile(r"""\b[a-z][a-z0-9+.-]*://[^\s<>'"`]+""", re.IGNORECASE)
 _EMAIL = re.compile(r"(?<![\w.@+-])[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
 # These have the shape of an e-mail address: a screen mode, "1920x1080@60.000", and a service of one
 # adapter or terminal, "handtop-mpris-proxy@hci0.service".
-_NOT_EMAIL = re.compile(r"(?:[a-z]+=)?[0-9]{2,5}x[0-9]{2,5}@[0-9.]+|"
+_NOT_EMAIL = re.compile(r"(?:[a-z]+=)?[0-9]{2,5}x[0-9]{2,5}@[0-9.]+(?:Hz)?|"
                         r"[a-z][a-z0-9-]*@(?:hci[0-9]{1,2}|tty[A-Z]{0,3}[0-9]{1,2}|[0-9]{1,5})\.service")
 # A kernel or library pointer differs each time; without it, repeats are one line.
 _POINTER = re.compile(r"\b0x[0-9a-f]{8,16}\b")
+# WirePlumber builds USB card and node names from the bus ID, including the hardware serial.
+_USB_ALSA = re.compile(r"alsa_(?:card|input|output)\.usb-[\w.-]+", re.IGNORECASE)
 _MAC = re.compile(r"(?<![\w:])(?:[0-9a-f]{2}([:_-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|"
                   r"[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![\w:])", re.IGNORECASE)
 _BLUEZ_DEVICE = re.compile(r"/org/bluez/hci[0-9]+/dev_(?:[0-9a-f]{2}_){5}[0-9a-f]{2}(?![\w_])",
                            re.IGNORECASE)
 _COMPACT_MAC = re.compile(r"(\b(?:bssid|mac(?: address)?|bdaddr)[:=] *|(?<=\bwlx))"
                           r"[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
-_IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]*"
+# Bound both sides of the split so a long run of colons cannot trigger quadratic backtracking.
+_IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{0,4}:){2,8}[0-9a-f:.]{0,39}"
                    r"(?:%[\w.-]+)?(?:/[0-9]{1,3})?(?![\w:])", re.IGNORECASE)
 _IPV4 = re.compile(r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,3})?(?![\w]|\.[0-9])")
 _UUID = re.compile(r"(?<![0-9a-f])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-f])",
@@ -197,6 +202,13 @@ _PATH = re.compile(r"""(?<![\w<:/])(?:"(?:~?/|[.]{1,2}/)[^"]*"|'(?:~?/|[.]{1,2}/
 # Diagnostic mode (kernel, system services, sound, Handtop's own units): a line is kept once the
 # identifiers above are replaced, except for the parts below. Network daemons and session logs stay in
 # strict mode, where only the known messages above survive.
+# A generated unit ID can be the escaped mount path or disk label. systemd can repeat
+# it and its free-form description in the same message, or put the ID only in UNIT.
+_STORAGE_UNIT = re.compile(r"(?<![\w.\\:@-])[\w.\\:@-]+\.(mount|automount|device)(?![\w.-])")
+_STORAGE_RESULT = re.compile(
+    rf"\b(?:{_UNIT_RESULT}\.?|(?:mounting|remounting|unmounting|mount process) timed out\.(?: (?:Terminating|Killing)\.)?|"
+    r"timed out waiting for device|failed unmounting|failed to mount|dependency failed|timed out|failed)(?!\w)\.?",
+    re.IGNORECASE)
 # Kernel warning dumps: the "WARNING: ..." or "BUG: ..." header is kept, the registers and call trace are
 # noise (and kernel addresses).
 _DUMP = re.compile(r"^(?:(?:x[0-9]{1,2}|pc|lr|sp) ?: |pstate: |Call trace:|Modules linked in:|"
@@ -209,19 +221,58 @@ _HID_NAME = re.compile(r"^(\S+ \S+: input(?:,\S+)?: \S+ HID v[0-9.]+ \S+ )\[.*\]
 _NAME_FIELD = re.compile(rf"(\b(?:name|alias)(?: *[=:] *| +)){_QUOTED}", re.IGNORECASE)
 # An unquoted name runs to the next separator: it may have spaces ("name=Living room speaker").
 _NAME_VALUE = re.compile(r"(\b(?:name|alias) *[=:] *)(?!<name>)[^,;()\[\]]+", re.IGNORECASE)
-_QUOTED_TEXT = re.compile(_QUOTED)
 # A quoted value that looks like an identifier (a rule name, a factory, a property) stays; any other
 # quoted text could be something a person wrote.
 _CODE_WORD = re.compile(r"[A-Za-z0-9_.:/-]*[_.:/-][A-Za-z0-9_.:/-]*|<[a-z]+>|"
                         # how systemd says a service ended, and the kinds of sleep
                         r"signal|timeout|resources|dependency|watchdog|protocol|suspend|hibernate")
 # What a program checked, "assertion 'value != NULL' failed": its source code, not someone's words.
-_ASSERTION = re.compile(r"assertion '[^']{1,120}' failed")
+_QUOTED_TEXT = re.compile(r"assertion '[^']{1,120}' failed|" + _QUOTED)
 
 
 def _quoted(match):
+    if match[0].startswith("assertion "):
+        return match[0]
     text = match[0][1:-1]
     return match[0] if _CODE_WORD.fullmatch(text) else match[0][0] + "<text>" + match[0][0]
+
+
+def _connector(name):
+    return name if re.fullmatch(_OUTPUT, name) else "<output>"
+
+
+def _display(line):
+    # Old Display logs can name a virtual output, including spaces, in three places.
+    prefix = "rg35xxh-display: " if line.startswith("rg35xxh-display: ") else ""
+    text = line.removeprefix(prefix).lstrip()
+    summary = " on cur=" in text or " off cur=" in text
+    if text.startswith("wlr-randr --output ") and not summary:
+        # The subprocess exception repeats the complete argument list with Python quoting.
+        command, _, error = text.partition(": Command ")
+        if error:
+            result = re.search(r"(returned non-zero exit status [0-9]+\.|timed out after [0-9.]+ seconds)$", error)
+            if not result:
+                return None
+            text = command + ": " + result[0]
+        args = re.fullmatch(r"wlr-randr --output (.+) (--(?:on|off)\b.*)", text)
+        return f"{prefix}wlr-randr --output {_connector(args[1])} {args[2]}" if args else None
+    retry = re.fullmatch(r"(.+) (did not (?:apply transform|accept a mode with transform) [a-z0-9-]+; "
+                         r"trying (?:normal|[0-9x@.]+)(?: \| .*)?)", text)
+    if retry:
+        text = _connector(retry[1]) + " " + retry[2]
+    if summary:
+        action, bar, heads = text.partition(" | ")
+        if not bar:
+            heads, action = text, ""
+        parts = []
+        for head in heads.split("; "):
+            state = re.fullmatch(r"(.+) ((?:on|off) cur=[0-9x@.-]+(?: transform=[a-z0-9-]+ modes=[0-9]+)? "
+                                 r"pref=[0-9x@.-]+)", head)
+            if not state:
+                return None
+            parts.append(_connector(state[1]) + " " + state[2])
+        text = action + bar + "; ".join(parts)
+    return prefix + text
 
 
 def _diagnostic(line):
@@ -233,8 +284,6 @@ def _diagnostic(line):
     line = _HID_NAME.sub(lambda match: match[1] + "[<name>]" + (match[2] or ""), line)
     line = _NAME_FIELD.sub(r"\1<name>", line)
     line = _NAME_VALUE.sub(r"\1<name>", line)
-    if _ASSERTION.search(line):
-        return line
     return _QUOTED_TEXT.sub(_quoted, line)
 
 
@@ -305,7 +354,7 @@ def _path(match):
     return "<path>"
 
 
-def redact_line(line, strict=True) -> str | None:
+def redact_line(line, strict=True, *, unit=None) -> str | None:
     """Return safe diagnostic text, or drop a line whose contents are uncertain.
 
     strict: keep only known messages (network daemons, session logs). Otherwise keep the line with its
@@ -321,6 +370,21 @@ def redact_line(line, strict=True) -> str | None:
     line = _DAEMON_PREFIX.sub("", line, count=1)
     line = _FRAMING.sub("", line, count=1)
     line = _WAYBAR_STAMP.sub(r"\1", line, count=1)
+    if not strict:
+        for match in _STORAGE_UNIT.finditer(f"{unit} {line}" if isinstance(unit, str) else line):
+            if match[0] not in FAILED_UNITS:
+                result = _STORAGE_RESULT.search(line)
+                return f"{match[1]}: {result[0]}" if result else None
+        if " cur=" in line or "wlr-randr --output " in line or " did not " in line:
+            line = _display(line)
+            if line is None:
+                return None
+        # Filesystem errors quote even simple basenames, which otherwise look like code words.
+        # A single name can itself contain quotes. EXT4 also prints an unquoted path with spaces.
+        if line.startswith(("EXT4-fs", "FAT-fs", "exFAT-fs", "ntfs3", "BTRFS", "XFS")):
+            line = re.sub(r": path .+", ": path <path>", line)
+            line = re.sub(r"""(['"]).*\1""", "'<path>'", line)
+    line = _USB_ALSA.sub("USB", line)
     line = _URL.sub(_url, line)
     line = _EMAIL.sub(_email, line)
     line = _NETWORK_FIELD.sub(r"\1<network>", line)
@@ -338,7 +402,12 @@ def redact_line(line, strict=True) -> str | None:
     nmcli = _NMCLI.fullmatch(line)
     if nmcli:
         line = f"{nmcli[1]}:{nmcli[2]}:" + ("--" if nmcli[3] == "--" else "<network>")
-    if _SAFE_MESSAGES.fullmatch(line):
+    safe = _SAFE_MESSAGES.fullmatch(line)
+    if safe:
+        if safe["command"] in ("01", "11"):
+            return None
+        if safe["command"] and safe["command"] not in ("02", "03", "04", "10", "21", "30", "48"):
+            return line[:safe.end("command")]
         return line
     return None if strict else _diagnostic(line)
 
@@ -348,9 +417,16 @@ def redact_line(line, strict=True) -> str | None:
 # private, and replaces it if the person wants that.
 _PHONE = re.compile(r"(?<![\w.+-])(?:\+[0-9]{1,3}[ .-]?(?:\(?[0-9]{1,4}\)?[ .-]?){2,4}[0-9]{2,4}|"
                     r"0[0-9]{1,2}-[0-9]{3,4}-[0-9]{4})(?![\w-])")
+_KEY_TYPE = r"[A-Z0-9 ]*PRIVATE KEY"
 _KEY = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|"
-                  r"tskey-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----")
-_PASSWORD = re.compile(r"(\b(?:password|passwd|passphrase|passcode|psk|wi-?fi key)\s*[:=]\s*)(?!<)\S+", re.IGNORECASE)
+                  r"tskey-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b|"
+                  rf"-----BEGIN ({_KEY_TYPE})-----(?:(?!-----BEGIN ).)*?-----END \1-----", re.DOTALL)
+_PASSWORD_FIELD = r"\b(?:password|passwd|passphrase|passcode|psk|wi-?fi key)\s*[:=]\s*"
+# Without quotes the next word could still be part of the password. Only take a lone value.
+_PASSWORD = re.compile(rf"""({_PASSWORD_FIELD})(?:{_QUOTED}(?=$|[\s,.;!?])|[^\s'"<]\S*(?=[ \t]*$))""",
+                       re.IGNORECASE | re.MULTILINE)
+_UNRESOLVED = re.compile(rf"-----(?:BEGIN|END) {_KEY_TYPE}\b|{_PASSWORD_FIELD}(?!<password>|<key>[ \t]*$)\S",
+                         re.IGNORECASE | re.MULTILINE)
 
 
 def _address(match):
@@ -378,4 +454,6 @@ def private_text(text) -> tuple[str, list[str]]:
         if changed != text and name not in found:
             found.append(name)
         text = changed
+    if _UNRESOLVED.search(text) and "a password or key" not in found:
+        found.append("a password or key")
     return text, found

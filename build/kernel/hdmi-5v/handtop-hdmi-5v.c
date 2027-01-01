@@ -8,9 +8,11 @@
  *
  * This asks for the same booster through the regulator framework, which counts its users. Leaving
  * it on costs too much battery, so it is on for 0.1 s every 3 s, and stays on once a display
- * answers. Never with a charger connected, and never during sleep or shutdown. The decisions are in
+ * answers. Drop our request on charger detection and before sleep or shutdown. The decisions are in
  * logic.h; docs/kernel.md has the reasons, the measurements and how to switch it off.
  */
+#include <linux/atomic.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/ktime.h>
@@ -36,7 +38,7 @@ static struct power_supply *charger, *battery;
 static DEFINE_MUTEX(lock);
 static struct hv_state state;
 static bool held, broken, search;
-static bool blocked = true;	/* until everything is set up, during sleep and shutdown, at the end */
+static atomic_t power_events = ATOMIC_INIT(0);
 static void work_fn(struct work_struct *work);
 static DECLARE_DELAYED_WORK(work, work_fn);
 
@@ -67,51 +69,122 @@ static int read_prop(struct power_supply *psy, enum power_supply_property prop, 
 	return power_supply_get_property(psy, prop, &val) ? unsafe : val.intval;
 }
 
-/* Through the HDMI driver's own register map, so only while that driver runs its clocks. */
-static bool plug_signal(void)
+static int is_hdmi_audio(struct device *dev, const void *unused)
 {
-	struct regmap *map = dev_get_regmap(&hdmi->dev, NULL);
-	unsigned int val;
+	return dev->bus == &platform_bus_type &&
+	       !strcmp(to_platform_device(dev)->name, "dw-hdmi-i2s-audio");
+}
 
-	return map && !regmap_read(map, PHY_STAT0, &val) && (val & PHY_HPD);
+/* On H700 dw_hdmi_probe registers the built-in I2S child after enabling
+ * both clocks. dw_hdmi_remove must unbind it before releasing either
+ * clock or the map, even if bridge attachment failed. The parent device
+ * itself outlives the component and can't protect the read.
+ */
+static int plug_signal(void)
+{
+	struct device *audio = device_find_child(&hdmi->dev, NULL, is_hdmi_audio);
+	struct regmap *map;
+	unsigned int val;
+	int plug = -ENODEV;
+
+	if (!audio)
+		return plug;
+	if (device_trylock(audio)) {
+		if (device_is_bound(audio)) {
+			map = dev_get_regmap(&hdmi->dev, NULL);
+			if (map && !regmap_read(map, PHY_STAT0, &val))
+				plug = !!(val & PHY_HPD);
+		}
+		device_unlock(audio);
+	}
+	put_device(audio);
+	return plug;
+}
+
+/* Called under lock. While we hold a vote, keep the module and its
+ * regulator handle alive. Only USB can release USB's vote.
+ */
+static int release_boost(void)
+{
+	int ret, i;
+
+	if (!held)
+		return 0;
+	for (i = 0; i < 3; i++) {
+		if (i)
+			msleep(HV_STEP);
+		ret = regulator_disable(boost);
+		if (!ret) {
+			held = false;
+			module_put(THIS_MODULE);
+			return 0;
+		}
+	}
+	dev_err_ratelimited(&pdev->dev, "could not switch the booster off: %d\n", ret);
+	return ret;
+}
+
+static bool charging(void)
+{
+	return read_prop(charger, POWER_SUPPLY_PROP_ONLINE, 1);
+}
+
+static void request_boost(void)
+{
+	int ret;
+
+	if (!try_module_get(THIS_MODULE))
+		return;
+	ret = regulator_enable(boost);
+	if (ret) {
+		module_put(THIS_MODULE);
+		dev_err(&pdev->dev, "could not switch the booster on, giving up: %d\n", ret);
+		broken = true;
+	} else {
+		held = true;
+	}
 }
 
 static unsigned int step(void)
 {
-	struct hv_in in;
-	unsigned int next;
+	struct hv_in in = {};
+	unsigned int next = HV_CALM;
 	bool was;
-	int ret;
 
 	mutex_lock(&lock);
+	/* A failed release takes priority over the next pulse or search. */
+	if (held && !state.on && release_boost())
+		goto out;
 	was = state.connected;
-	in = (struct hv_in) {
-		.now = ktime_get_ns() / NSEC_PER_MSEC,
-		.enabled = enabled && !broken,
-		.blocked = blocked,
-		.charger = read_prop(charger, POWER_SUPPLY_PROP_ONLINE, 1),
-		.battery = read_prop(battery, POWER_SUPPLY_PROP_CAPACITY, 0),
-		.plug = plug_signal(),
-		.search = xchg(&search, false),
-	};
+	in.now = ktime_get_ns() / NSEC_PER_MSEC;
+	in.enabled = READ_ONCE(enabled) && !broken;
+	in.events = atomic_xchg(&power_events, 0);
+	in.charger = charging();
+	in.search = xchg(&search, false);
+	if (in.enabled && !in.charger) {
+		in.battery = read_prop(battery, POWER_SUPPLY_PROP_CAPACITY, 0);
+		if (in.battery > HV_LOW && (was || in.battery >= HV_LOW_LOOK))
+			in.plug = plug_signal();
+	}
 	next = hv_step(&state, &in);
-	if (held && !state.on) {
-		ret = regulator_disable(boost);
-		if (ret)
-			dev_err_ratelimited(&pdev->dev, "could not switch the booster off: %d\n", ret);
-		else
-			held = false;
-	} else if (!held && state.on) {
-		ret = regulator_enable(boost);
-		if (ret) {
-			dev_err(&pdev->dev, "could not switch the booster on, giving up: %d\n", ret);
-			broken = true;
-		} else {
-			held = true;
+	if (state.on && !held) {
+		/* A charger can arrive during the battery read or the enable itself. */
+		in.charger = charging() || atomic_read(&power_events);
+		if (!in.charger) {
+			request_boost();
+			in.enabled = held;
+			in.charger = held && charging();
 		}
 	}
+	if (atomic_read(&power_events))
+		in.charger = 1;
+	if (state.on && (in.charger || !in.enabled))
+		next = hv_step(&state, &in);
+	if (!state.on && release_boost())
+		next = HV_CALM;
 	if (state.connected != was)
 		dev_info(&pdev->dev, "%s\n", state.connected ? "display found, keeping the 5 V on" : state.why);
+out:
 	mutex_unlock(&lock);
 	return next;
 }
@@ -124,23 +197,30 @@ static void work_fn(struct work_struct *w)
 /* A plugged-in charger is reported here at once; the regular checks are only the safety net. */
 static int on_power(struct notifier_block *nb, unsigned long event, void *data)
 {
-	if (data == charger)
+	if (data == charger) {
+		atomic_inc(&power_events);	/* survive disabled work and coalesced kicks */
 		kick();
+	}
 	return NOTIFY_OK;
 }
 static struct notifier_block power_nb = { .notifier_call = on_power };
 
-/* From here on nothing can start the work again, and the 5 V is off when this returns. */
-static void block(void)
+/* Leave notifications pending for wake. No detection I/O on the way down. */
+static int block(void)
 {
+	const struct hv_in in = { .blocked = 1 };
+	int ret;
+
 	disable_delayed_work_sync(&work);
-	WRITE_ONCE(blocked, true);
-	step();
+	mutex_lock(&lock);
+	hv_step(&state, &in);
+	ret = release_boost();
+	mutex_unlock(&lock);
+	return ret;
 }
 
 static void unblock(unsigned int delay)
 {
-	WRITE_ONCE(blocked, false);
 	enable_delayed_work(&work);
 	mod_delayed_work(system_percpu_wq, &work, msecs_to_jiffies(delay));
 }
@@ -149,7 +229,11 @@ static int on_pm(struct notifier_block *nb, unsigned long event, void *data)
 {
 	switch (event) {
 	case PM_SUSPEND_PREPARE:
-		block();
+		if (block()) {
+			/* A vetoing notifier doesn't get PM_POST_SUSPEND. */
+			unblock(HV_CALM);
+			return notifier_from_errno(-EBUSY);
+		}
 		break;
 	case PM_POST_SUSPEND:
 		unblock(HV_CALM);	/* the HDMI driver first */
@@ -161,7 +245,8 @@ static struct notifier_block pm_nb = { .notifier_call = on_pm };
 
 static int on_reboot(struct notifier_block *nb, unsigned long event, void *data)
 {
-	block();
+	if (block())
+		dev_crit(&pdev->dev, "booster release failed at shutdown\n");
 	return NOTIFY_OK;
 }
 static struct notifier_block reboot_nb = { .notifier_call = on_reboot };

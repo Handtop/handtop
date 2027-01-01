@@ -13,9 +13,9 @@ import subprocess
 import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-TOOL = ["sudo", "-n", "/usr/local/sbin/handtop-stick-lights"]
+TOOL = ["timeout", "-k", "1", "6", "sudo", "-n", "/usr/local/sbin/handtop-stick-lights"]
 SAVED = os.environ.get("HANDTOP_LIGHTS_SAVED", "/var/lib/handtop/stick-lights")
 COLOURS = (("White", "ffffff"), ("Red", "ff0000"), ("Orange", "ff5000"), ("Yellow", "ffb400"), ("Green", "00ff00"),
            ("Cyan", "00ffc8"), ("Blue", "0000ff"), ("Purple", "8000ff"), ("Pink", "ff0080"))
@@ -55,6 +55,9 @@ def rgb(colour):
 
 
 class StickLightsMixin:
+    lights_pool = None
+    lights_closed = False
+
     def _sec_lights(self, inner):
         self.lights = load()
         self.lights_sides = (("left", "Left stick"), ("right", "Right stick")) if self.sticks >= 2 else (("left", "Colour"),)
@@ -227,43 +230,47 @@ class StickLightsMixin:
 
     def _lights_send(self):
         self.lights_wait = None
-        if self.lights_busy:
+        if self.lights_busy and not self.lights_closed:
             self.lights_again = True
             return False
+        if self.lights_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self.lights_pool = ThreadPoolExecutor(max_workers=1)
         self.lights_busy = True
-        try:
-            tool = Gio.Subprocess.new(TOOL + ["set"] + words(self.lights),
-                                      Gio.SubprocessFlags.STDERR_PIPE)
-        except GLib.Error as e:
-            self._lights_done(e.message)
-            return False
-
-        def done(process, result):
-            try:
-                _ok, _out, error = process.communicate_utf8_finish(result)
-                self._lights_done(None if process.get_successful() else error or "")
-            except GLib.Error as e:
-                self._lights_done(e.message)
-        tool.communicate_utf8_async(None, None, done)
+        self.lights_again = False
+        self.lights_pool.submit(self._lights_write, words(self.lights))
         return False
 
+    def _lights_write(self, choice):
+        try:
+            result = subprocess.run(TOOL + ["set"] + choice, stderr=subprocess.PIPE, text=True,
+                                    errors="replace", timeout=8)
+            error = result.stderr if result.returncode else None
+        except (OSError, subprocess.SubprocessError) as e:
+            error = str(e)
+        if not self.lights_closed:
+            GLib.idle_add(self._lights_done, error)
+
     def _lights_done(self, error):
+        if self.lights_closed:
+            return
         self.lights_busy = False
         self._lights_show(error)
-        if self.lights_again:
-            self.lights_again = False
+        if self.lights_again and self.lights_wait is None:
             self._lights_send()
 
     def lights_stop(self):
-        """The window closes: a change still waiting is sent first."""
+        """The GTK loop ends here. Queue the last edit behind the writer, without waiting in GTK."""
+        self.lights_closed = True
         if getattr(self, "lights_timer", None) is not None:
             GLib.source_remove(self.lights_timer)
             self.lights_timer = None
         if getattr(self, "lights_wait", None) is not None or getattr(self, "lights_again", False):
             if self.lights_wait is not None:
                 GLib.source_remove(self.lights_wait)
-                self.lights_wait = None
-            subprocess.Popen(TOOL + ["set"] + words(self.lights), start_new_session=True)
+            self._lights_send()
+        if self.lights_pool is not None:
+            self.lights_pool.shutdown(wait=False)
 
     def _lights_show(self, error=None):
         for widget in self.lights_parts:
@@ -281,5 +288,5 @@ class StickLightsMixin:
             last = error.strip().splitlines()[-1:] or ["no answer"]
             self.lights_note.set_text(f"The lights couldn't be set ({last[0]}).")
         else:
-            self.lights_note.set_text("For this handheld, in every profile. The lights go off in sleep and with "
-                                      "Screen off, and use some battery.")
+            self.lights_note.set_text("For this handheld, in every profile. The lights go off with Screen off "
+                                      "and use some battery while on.")

@@ -25,10 +25,11 @@ class Request:
         self.clock = clock
         self.id = str(time.monotonic_ns())
         self.last_answer = clock()
+        self.answered = False
         self.keep()
 
     def text(self):
-        return self.id
+        return f"{self.id} {self.clock()}"
 
     def keep(self):
         """Every second: the daemon stops 2 s after the last one."""
@@ -41,15 +42,24 @@ class Request:
         try:
             with open(self.feed) as f:
                 data = json.loads(f.readline() or "null")
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = None
         if not isinstance(data, dict) or data.get("id") != self.id:
             return None
-        self.last_answer = self.clock()
+        now = self.clock()
+        if self.NAMES[0] == WANT:          # calibration has its own request and answer format
+            # Re-reading an unchanged answer must never extend its lifetime.
+            at = data.get("at")
+            if type(at) not in (int, float) or not now - ANSWER_SECONDS < at <= now:
+                return None
+            self.last_answer = at
+        else:
+            self.last_answer = now
+        self.answered = True
         return data
 
     def silent(self):
-        return self.clock() - self.last_answer > ANSWER_SECONDS
+        return self.clock() - self.last_answer >= ANSWER_SECONDS
 
     def close(self):
         try:
