@@ -42,12 +42,15 @@ Status: [![Latest release](https://img.shields.io/github/v/release/Handtop/handt
   <img src="media/handtop-v0.6.0.png" width="800" alt="Handtop v0.6.0: the RG35XX H, RG CubeXX, RG35XX SP and RG40XX V running Handtop, with the Christmas Eve theme, the app drawer and the Reporter app">
 </p>
 
-https://github.com/user-attachments/assets/5b9c8174-7347-4bde-bfd1-8e235b3e2d23
+https://github.com/user-attachments/assets/7a3beeaa-48b0-494e-a460-62291ed31daa
 
-<sub>The video shows Big Buck Bunny playing on YouTube: © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), [peach.blender.org](https://peach.blender.org).</sub>
+<sub>The handhelds are 3D models, the screens are the real apps. The stick lights show what they should do: nobody has tried them on a handheld yet.</sub>
 
 ## Features
 
+- **Sound app** (new in v0.6.6): choose where sound plays, which microphone is used and how loud each app is. Sound plays over HDMI too, and the microphone and buttons of Bluetooth headsets work ([docs/apps/sound.md](docs/apps/sound.md))
+- **Button test, stick calibration and a job for each stick** (new in v0.6.6): in the Controls app ([docs/apps/controls.md](docs/apps/controls.md))
+- **Stick lights** (new in v0.6.6): colours, effects and brightness on the RG40XX V and RG CubeXX, not tried on a handheld yet ([docs/apps/stick-lights.md](docs/apps/stick-lights.md)), plus smaller updates listed in the [release notes](https://github.com/Handtop/handtop/releases/tag/v0.6.6)
 - **Your handheld in Controls** (new in v0.6.5): the RG35XX SP, RG40XX V and RG CubeXX each have their own drawing in Controls and on the External Controller screen, with the back buttons as tabs ([docs/apps/controls.md](docs/apps/controls.md)), plus smaller updates listed in the [release notes](https://github.com/Handtop/handtop/releases/tag/v0.6.5)
 - **C and C++ compilers** (new in v0.6.4): `gcc`, `g++` and `make` work in the Terminal, with the C and C++ libraries ([docs/questions.md](docs/questions.md)), plus smaller updates listed in the [release notes](https://github.com/Handtop/handtop/releases/tag/v0.6.4)
 - **Doom and things to try** (new in v0.6.2): Apps → Doom with two free Freedoom games; Downloads, Pictures, Videos and Music folders, with sample videos, music and pictures on new images ([docs/apps/doom.md](docs/apps/doom.md))
@@ -65,7 +68,7 @@ https://github.com/user-attachments/assets/5b9c8174-7347-4bde-bfd1-8e235b3e2d23
 - **BT Controller mode**: the handheld becomes a Bluetooth gamepad for your PC or phone; over a USB cable it can also be a wired Xbox 360 or **Nintendo Switch** controller
 - **Moonlight** with **hardware video decoding** (H.264/HEVC up to 1080p60) via the Cedrus decoder
 - **Tailscale** with tray icon and a QR-code login launcher
-- **HDMI**: hot-plug, monitor-only / extend / mirror modes, rotation of the monitor (90°, 180°, 270°), a wallpaper fitted to each screen, keyboard panel on the handheld when the monitor is the only screen
+- **HDMI**: picture and sound, hot-plug, monitor-only / extend / mirror modes, rotation of the monitor (90°, 180°, 270°), a wallpaper fitted to each screen, keyboard panel on the handheld when the monitor is the only screen
 - Notifications when USB or Bluetooth devices connect or disconnect, the charger is plugged in or out, the battery is full, or the monitor is unplugged
 - Sleep from the power menu or after 10 min idle; Power tap wakes
 - **Battery saver** (power menu, or tap the battery on the taskbar): CPU capped at 1.0 GHz, screen dimmed; low-battery warning at 10 % and a clean shutdown at 5 %
@@ -150,7 +153,7 @@ Plug a monitor into the mini HDMI port at any time (hot-plug). The **Display** a
 
 For a bigger UI on a 4K screen (in a terminal): `wlr-randr --output HDMI-A-1 --scale 2`.
 
-There is no HDMI audio.
+**Sound:** Handtop asks once per new TV or monitor whether to play sound on it. Change it any time in **Apps → Sound** ([Sound guide](docs/apps/sound.md)).
 
 ## External Controller (Bluetooth, USB cable or Switch)
 
